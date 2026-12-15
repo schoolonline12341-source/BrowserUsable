@@ -6,40 +6,49 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browserusable import BrowserUsable, Firecrawl, FirecrawlApp
+from browserusable import BrowserUsable
 
 
 class MockHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        pass
+        return
 
     def _send(self, code, payload):
-        body = json.dumps(payload).encode("utf-8")
+        raw = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(raw)
 
     def do_GET(self):
-        if self.path == "/v2/team/credit-usage":
-            self._send(200, {"costUsd": 0, "remainingCredits": "unlimited"})
-        elif self.path == "/v2/crawl/job-1":
-            self._send(200, {"id": "job-1", "status": "completed", "completed": 2})
-        else:
-            self._send(404, {"error": "not found"})
+        if self.path == "/api/v1/usage":
+            self._send(200, {"costUsd": 0, "quotaMode": "unlimited"})
+            return
+        if self.path == "/api/v1/profiles":
+            self._send(200, {"success": True, "profiles": []})
+            return
+        if self.path == "/api/v1/crawl/job-1":
+            self._send(200, {"id": "job-1", "status": "completed", "data": []})
+            return
+        self._send(404, {"error": "not found"})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
-        data = json.loads(self.rfile.read(length) or b"{}")
-        if self.path == "/v2/scrape":
-            self._send(200, {"success": True, "data": {"markdown": f"# {data['url']}"}})
-        elif self.path == "/v2/crawl":
+        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        if self.path == "/api/v1/scrape":
+            self._send(200, {"success": True, "data": {"markdown": f"# {body['url']}"}})
+            return
+        if self.path == "/api/v1/crawl":
             self._send(200, {"success": True, "id": "job-1"})
-        elif self.path == "/v2/search":
-            self._send(200, {"success": True, "query": data["query"], "data": {"web": []}})
-        else:
-            self._send(404, {"error": "not found"})
+            return
+        if self.path == "/api/v1/map":
+            self._send(200, {"success": True, "links": [{"url": body["url"]}]})
+            return
+        if self.path == "/api/v1/session":
+            self._send(200, {"success": True, "sessionId": "sess-1", "url": body["url"]})
+            return
+        self._send(404, {"error": "not found"})
 
 
 class TestPythonSdk(unittest.TestCase):
@@ -55,16 +64,20 @@ class TestPythonSdk(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def test_aliases_and_endpoints(self):
-        self.assertIs(Firecrawl, BrowserUsable)
-        self.assertIs(FirecrawlApp, BrowserUsable)
-        app = Firecrawl(api_url=f"http://127.0.0.1:{self.port}")
-        doc = app.scrape("https://example.com")
+    def test_client_endpoints(self):
+        app = BrowserUsable(api_url=f"http://127.0.0.1:{self.port}")
+        doc = app.scrape("https://example.com", formats=["markdown"])
         self.assertEqual(doc["markdown"], "# https://example.com")
-        crawl = app.crawl("https://example.com", poll_interval=0.01)
+        crawl = app.crawl("https://example.com", poll_interval=0.05)
         self.assertEqual(crawl["status"], "completed")
+        mapped = app.map("https://example.com")
+        self.assertEqual(len(mapped["links"]), 1)
+        sess = app.session("https://example.com")
+        self.assertEqual(sess["sessionId"], "sess-1")
+        profiles = app.list_profiles()
+        self.assertEqual(profiles["profiles"], [])
         usage = app.get_usage()
-        self.assertEqual(usage["remainingCredits"], "unlimited")
+        self.assertEqual(usage["quotaMode"], "unlimited")
         self.assertEqual(usage["costUsd"], 0)
 
 

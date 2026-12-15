@@ -1,6 +1,5 @@
 /**
- * Domain allow/prohibit policy matcher & secret redactor
- * inspired by browser-use's domain guardrails.
+ * BrowserUsable domain allow/prohibit policy matcher & secret redactor.
  *
  * Supported patterns:
  * - "example.com"              -> example.com and www.example.com (http/https, any port)

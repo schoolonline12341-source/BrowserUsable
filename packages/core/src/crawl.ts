@@ -49,7 +49,6 @@ export class CrawlerService {
       total: 1,
       completed: 0,
       skipped: 0,
-      creditsUsed: 0,
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       createdAt: now,
       updatedAt: now,

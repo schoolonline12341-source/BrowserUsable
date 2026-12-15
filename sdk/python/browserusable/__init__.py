@@ -1,4 +1,3 @@
-from .client import BrowserUsable, Firecrawl, FirecrawlApp
+from .client import BrowserUsable
 
-__all__ = ["BrowserUsable", "Firecrawl", "FirecrawlApp"]
-__version__ = "1.0.0"
+__all__ = ["BrowserUsable"]

@@ -19,8 +19,8 @@ interface AgentJob {
 }
 
 export function AgentView() {
-  const [prompt, setPrompt] = useState('Summarize what Firecrawl and Firecrawl MCP Server do and their main features.');
-  const [seedUrls, setSeedUrls] = useState('https://github.com/firecrawl/firecrawl\nhttps://github.com/firecrawl/firecrawl-mcp-server');
+  const [prompt, setPrompt] = useState('Summarize what Model Context Protocol is and its main transports and capabilities.');
+  const [seedUrls, setSeedUrls] = useState('https://example.com\nhttps://github.com/schoolonline12341-source/BrowserUsable');
   const [effort, setEffort] = useState<'low' | 'medium' | 'high'>('medium');
   const [maxPages, setMaxPages] = useState(4);
   const [loading, setLoading] = useState(false);
@@ -36,13 +36,13 @@ export function AgentView() {
     setJob(null);
     try {
       const urls = seedUrls.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      const started = await apiFetch<{ id: string }>('/v2/agent', {
+      const started = await apiFetch<{ id: string }>('/api/v1/agent', {
         method: 'POST',
         body: JSON.stringify({ prompt, urls: urls.length > 0 ? urls : undefined, effort, maxPages }),
       });
 
       const poll = async () => {
-        const latest = await apiFetch<AgentJob>(`/v2/agent/${started.id}`);
+        const latest = await apiFetch<AgentJob>(`/api/v1/agent/${started.id}`);
         setJob(latest);
         if (['completed', 'failed', 'cancelled'].includes(latest.status)) {
           if (pollRef.current) clearInterval(pollRef.current);

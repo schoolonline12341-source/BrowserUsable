@@ -16,7 +16,7 @@ interface CrawlPage {
 
 export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string) => void }) {
   const [mode, setMode] = useState<'map' | 'crawl'>('map');
-  const [url, setUrl] = useState('https://github.com/firecrawl/firecrawl-mcp-server');
+  const [url, setUrl] = useState('https://github.com/schoolonline12341-source/BrowserUsable');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(15);
   const [maxDepth, setMaxDepth] = useState(2);
@@ -40,7 +40,7 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
     setLoading(true);
     setError('');
     try {
-      const res = await apiFetch<{ success: boolean; links: MapLink[]; total: number; sources: Record<string, number>; llmsTxtUrl?: string; durationMs: number }>('/v2/map', {
+      const res = await apiFetch<{ success: boolean; links: MapLink[]; total: number; sources: Record<string, number>; llmsTxtUrl?: string; durationMs: number }>('/api/v1/map', {
         method: 'POST',
         body: JSON.stringify({
           url: url.trim(),
@@ -68,7 +68,7 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
     setSelectedPage(null);
     setCrawlStats({ completed: 0, total: limit, skipped: 0 });
     try {
-      const started = await apiFetch<{ success: boolean; id: string }>('/v2/crawl', {
+      const started = await apiFetch<{ success: boolean; id: string }>('/api/v1/crawl', {
         method: 'POST',
         body: JSON.stringify({
           url: url.trim(),
@@ -82,7 +82,7 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
       setCrawlId(started.id);
       setCrawlStatus('scraping');
 
-      const es = new EventSource(`/v2/crawl/${started.id}/stream`);
+      const es = new EventSource(`/api/v1/crawl/${started.id}/stream`);
       esRef.current = es;
       es.addEventListener('page', (ev) => {
         const d = JSON.parse((ev as MessageEvent).data) as { completed: number; total: number; skipped: number; page?: CrawlPage };
@@ -112,7 +112,7 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
 
   const stopCrawl = async () => {
     if (!crawlId) return;
-    await apiFetch(`/v2/crawl/${crawlId}`, { method: 'DELETE' });
+    await apiFetch(`/api/v1/crawl/${crawlId}`, { method: 'DELETE' });
     esRef.current?.close();
     setCrawlStatus('cancelled');
     setLoading(false);

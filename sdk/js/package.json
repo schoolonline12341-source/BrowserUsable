@@ -1,7 +1,7 @@
 {
   "name": "@browserusable/sdk",
   "version": "1.0.0",
-  "description": "Zero-dependency JavaScript/TypeScript SDK for BrowserUsable (drop-in Firecrawl SDK alias included).",
+  "description": "Zero-dependency JavaScript/TypeScript SDK for BrowserUsable.",
   "license": "MIT",
   "type": "module",
   "exports": {

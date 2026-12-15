@@ -6,7 +6,7 @@ type SearchMode = 'web' | 'developer' | 'gov' | 'papers' | 'protein';
 
 export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) => void }) {
   const [mode, setMode] = useState<SearchMode>('developer');
-  const [query, setQuery] = useState('firecrawl mcp server');
+  const [query, setQuery] = useState('model context protocol typescript');
   const [limit, setLimit] = useState(10);
   const [scrapeTop, setScrapeTop] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -20,19 +20,19 @@ export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) =
     setError('');
     setData(null);
     try {
-      let endpoint = '/v2/search';
+      let endpoint = '/api/v1/search';
       let body: Record<string, unknown> = { query: query.trim(), limit };
       if (mode === 'web') {
-        endpoint = '/v2/search';
+        endpoint = '/api/v1/search';
         if (scrapeTop) body.scrapeOptions = { formats: ['markdown'] };
       } else if (mode === 'developer') {
-        endpoint = '/v2/developer/search';
+        endpoint = '/api/v1/sources/developer';
       } else if (mode === 'gov') {
-        endpoint = '/v2/gov/search';
+        endpoint = '/api/v1/sources/gov';
       } else if (mode === 'papers') {
-        endpoint = '/v2/research/search';
+        endpoint = '/api/v1/sources/papers';
       } else if (mode === 'protein') {
-        endpoint = '/v2/research/protein';
+        endpoint = '/api/v1/sources/protein';
         body = { query: query.trim() };
       }
       const res = await apiFetch<Record<string, unknown>>(endpoint, {
@@ -49,7 +49,7 @@ export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) =
 
   const modes: Array<{ id: SearchMode; label: string; sample: string }> = [
     { id: 'web', label: 'Web Fusion', sample: 'model context protocol' },
-    { id: 'developer', label: 'Developer (GitHub/npm/SO)', sample: 'firecrawl mcp server' },
+    { id: 'developer', label: 'Developer (GitHub/npm/SO)', sample: 'model context protocol typescript' },
     { id: 'gov', label: 'Gov Index', sample: 'artificial intelligence safety' },
     { id: 'papers', label: 'Research Papers', sample: 'retrieval augmented generation' },
     { id: 'protein', label: 'UniProt Protein', sample: 'TP53 human' },

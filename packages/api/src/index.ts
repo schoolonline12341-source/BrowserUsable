@@ -119,7 +119,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.use('*', cors({ origin: '*', allowHeaders: ['*'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] }));
 
   // Global JSON body-size cap (5 MB) — mitigates oversized payload / schema validation DoS (GHSA-mrhx-c7xc-m3w5).
-  // Multipart uploads (/v2/parse) enforce their own 25 MB limit inside the route handler.
+  // Multipart uploads (/api/v1/parse) enforce their own 25 MB limit inside the route handler.
   app.use('*', async (c, next) => {
     const ct = (c.req.header('content-type') ?? '').toLowerCase();
     if (!ct.includes('multipart/form-data')) {
@@ -132,9 +132,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // Optional Bearer / x-api-key auth (DISABLED by default — 100% free & zero-config!)
-  app.use('/v2/*', async (c, next) => {
+  app.use('/api/v1/*', async (c, next) => {
     const requiredKey = engine.config.apiKey;
-    if (!requiredKey || c.req.path === '/v2/health' || c.req.path === '/v2/openapi.json') {
+    if (!requiredKey || c.req.path === '/api/v1/health' || c.req.path === '/api/v1/openapi.json') {
       return next();
     }
     const auth = c.req.header('authorization') ?? '';
@@ -159,14 +159,14 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     version: VERSION,
     free: true,
     apiKeyRequired: Boolean(engine.config.apiKey),
-    remainingCredits: 'unlimited',
+    quotaMode: 'unlimited',
   });
 
   app.get('/health', (c) => c.json(healthPayload()));
-  app.get('/v2/health', (c) => c.json(healthPayload()));
-  app.get('/v2/openapi.json', (c) => c.json(buildOpenApiSpec()));
-  app.get('/v2/doctor', async (c) => c.json(await engine.doctor()));
-  app.get('/v2/mcp-tools', (c) => c.json({ profile: mcpProfile, tools: getToolCatalog(mcpProfile) }));
+  app.get('/api/v1/health', (c) => c.json(healthPayload()));
+  app.get('/api/v1/openapi.json', (c) => c.json(buildOpenApiSpec()));
+  app.get('/api/v1/doctor', async (c) => c.json(await engine.doctor()));
+  app.get('/api/v1/mcp-tools', (c) => c.json({ profile: mcpProfile, tools: getToolCatalog(mcpProfile) }));
 
   // ---------------- SCRAPE ----------------
   const handleScrape = async (c: { req: { json(): Promise<unknown> }; json(d: unknown, s?: number): Response }, v1 = false) => {
@@ -182,7 +182,6 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (!res.success && res.metadata.statusCode === 0) {
       return c.json({ success: false, error: res.error, metadata: res.metadata }, 400);
     }
-    // Firecrawl v2 returns { success: true, data: { markdown, metadata, ... } }
     if (v1) {
       return c.json({ success: res.success, data: res });
     }
@@ -208,13 +207,12 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     });
   };
 
-  app.post('/v2/scrape', (c) => handleScrape(c as never));
-  app.post('/v1/scrape', (c) => handleScrape(c as never, true));
+  app.post('/api/v1/scrape', (c) => handleScrape(c as never));
 
   // ---------------- INTERACT ----------------
   const parseInteractBody = (body: Record<string, unknown>, overrideScrapeId?: string): Parameters<BrowserUsableEngine['interact']>[0] => ({
     url: typeof body.url === 'string' ? body.url : undefined,
-    scrapeId: overrideScrapeId ?? (typeof body.scrapeId === 'string' ? body.scrapeId : undefined),
+    sessionId: overrideScrapeId ?? (typeof body.sessionId === 'string' ? body.sessionId : undefined),
     prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
     code: typeof body.code === 'string' ? body.code : undefined,
     actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
@@ -233,41 +231,41 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
         : undefined,
   });
 
-  app.post('/v2/interact', async (c) => {
+  app.post('/api/v1/session', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     const res = await engine.interact(parseInteractBody(body));
     return c.json(res, res.success ? 200 : 400);
   });
 
-  app.post('/v2/scrape/:scrapeId/interact', async (c) => {
-    const scrapeId = c.req.param('scrapeId');
+  app.post('/api/v1/session/:sessionId', async (c) => {
+    const sessionId = c.req.param('sessionId');
     const body = (await c.req.json()) as Record<string, unknown>;
-    const res = await engine.interact(parseInteractBody(body, scrapeId));
+    const res = await engine.interact(parseInteractBody(body, sessionId));
     return c.json(res, res.success ? 200 : 400);
   });
 
-  app.get('/v2/scrape/:scrapeId/interact', (c) => {
-    const state = engine.getInteractState(c.req.param('scrapeId'));
+  app.get('/api/v1/session/:sessionId', (c) => {
+    const state = engine.getInteractState(c.req.param('sessionId'));
     if (!state) return c.json({ success: false, error: 'Session not found' }, 404);
     return c.json({ success: true, session: state });
   });
 
-  app.delete('/v2/scrape/:scrapeId/interact', (c) => {
-    const scrapeId = c.req.param('scrapeId');
-    const ok = engine.stopInteract(scrapeId);
-    return c.json({ success: ok, scrapeId });
+  app.delete('/api/v1/session/:sessionId', (c) => {
+    const sessionId = c.req.param('sessionId');
+    const ok = engine.stopInteract(sessionId);
+    return c.json({ success: ok, sessionId });
   });
 
   // ---------------- BROWSER PROFILES ----------------
-  app.get('/v2/profiles', (c) => c.json({ success: true, profiles: engine.listProfiles() }));
-  app.delete('/v2/profiles/:name', (c) => {
+  app.get('/api/v1/profiles', (c) => c.json({ success: true, profiles: engine.listProfiles() }));
+  app.delete('/api/v1/profiles/:name', (c) => {
     const name = c.req.param('name');
     const ok = engine.deleteProfile(name);
     return c.json({ success: ok, name }, ok ? 200 : 404);
   });
 
   // ---------------- BATCH SCRAPE ----------------
-  app.post('/v2/batch/scrape', async (c) => {
+  app.post('/api/v1/batch', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (!Array.isArray(body.urls) || body.urls.length === 0) {
       return c.json({ success: false, error: 'Provide non-empty "urls" array' }, 400);
@@ -282,22 +280,22 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       },
     });
     const base = new URL(c.req.url).origin;
-    return c.json({ success: true, id: job.id, url: `${base}/v2/batch/scrape/${job.id}` });
+    return c.json({ success: true, id: job.id, url: `${base}/api/v1/batch/${job.id}` });
   });
 
-  app.get('/v2/batch/scrape/:id', (c) => {
+  app.get('/api/v1/batch/:id', (c) => {
     const job = engine.getBatchJob(c.req.param('id'));
     if (!job) return c.json({ success: false, error: 'Batch job not found' }, 404);
     return c.json(job);
   });
 
-  app.get('/v2/batch/scrape/:id/errors', (c) => {
+  app.get('/api/v1/batch/:id/errors', (c) => {
     const job = engine.getBatchJob(c.req.param('id'));
     if (!job) return c.json({ success: false, error: 'Batch job not found' }, 404);
     return c.json({ errors: job.errors, robotsBlocked: [] });
   });
 
-  app.delete('/v2/batch/scrape/:id', (c) => {
+  app.delete('/api/v1/batch/:id', (c) => {
     const ok = engine.cancelBatchJob(c.req.param('id'));
     return c.json({ success: ok, status: ok ? 'cancelled' : 'not_found' }, ok ? 200 : 404);
   });
@@ -324,8 +322,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     });
     return c.json(res, res.success ? 200 : 400);
   };
-  app.post('/v2/map', (c) => handleMap(c as never));
-  app.post('/v1/map', (c) => handleMap(c as never));
+  app.post('/api/v1/map', (c) => handleMap(c as never));
 
   // ---------------- CRAWL ----------------
   const handleStartCrawl = async (c: { req: { json(): Promise<unknown>; url: string }; json(d: unknown, s?: number): Response }) => {
@@ -355,14 +352,13 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
     });
     const base = new URL(c.req.url).origin;
-    return c.json({ success: true, id: job.id, url: `${base}/v2/crawl/${job.id}` });
+    return c.json({ success: true, id: job.id, url: `${base}/api/v1/crawl/${job.id}` });
   };
-  app.post('/v2/crawl', (c) => handleStartCrawl(c as never));
-  app.post('/v1/crawl', (c) => handleStartCrawl(c as never));
+  app.post('/api/v1/crawl', (c) => handleStartCrawl(c as never));
 
-  app.get('/v2/crawl/active', (c) => c.json({ success: true, crawls: engine.listActiveCrawls() }));
+  app.get('/api/v1/crawl/active', (c) => c.json({ success: true, crawls: engine.listActiveCrawls() }));
 
-  app.get('/v2/crawl/:id', (c) => {
+  app.get('/api/v1/crawl/:id', (c) => {
     const job = engine.getCrawlJob(c.req.param('id'));
     if (!job) return c.json({ success: false, error: 'Crawl job not found' }, 404);
     const skip = Number.parseInt(c.req.query('skip') ?? '0', 10) || 0;
@@ -370,25 +366,25 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (limit > 0) {
       const slice = job.data.slice(skip, skip + limit);
       const hasMore = skip + limit < job.data.length;
-      const next = hasMore ? `/v2/crawl/${job.id}?skip=${skip + limit}&limit=${limit}` : null;
+      const next = hasMore ? `/api/v1/crawl/${job.id}?skip=${skip + limit}&limit=${limit}` : null;
       return c.json({ ...job, data: slice, next });
     }
     return c.json(job);
   });
 
-  app.get('/v2/crawl/:id/errors', (c) => {
+  app.get('/api/v1/crawl/:id/errors', (c) => {
     const job = engine.getCrawlJob(c.req.param('id'));
     if (!job) return c.json({ success: false, error: 'Crawl job not found' }, 404);
     return c.json({ errors: job.errors, robotsBlocked: [] });
   });
 
-  app.delete('/v2/crawl/:id', (c) => {
+  app.delete('/api/v1/crawl/:id', (c) => {
     const ok = engine.cancelCrawl(c.req.param('id'));
     return c.json({ success: ok, status: ok ? 'cancelled' : 'not_found' }, ok ? 200 : 404);
   });
 
   // Live SSE crawl progress stream (bonus over polling!)
-  app.get('/v2/crawl/:id/stream', (c) => {
+  app.get('/api/v1/crawl/:id/stream', (c) => {
     const id = c.req.param('id');
     const existing = engine.getCrawlJob(id);
     if (!existing) return c.json({ success: false, error: 'Crawl job not found' }, 404);
@@ -448,11 +444,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     });
     return c.json(res);
   };
-  app.post('/v2/search', (c) => handleSearch(c as never));
-  app.post('/v1/search', (c) => handleSearch(c as never));
+  app.post('/api/v1/search', (c) => handleSearch(c as never));
 
   // ---------------- PARSE (JSON or Multipart upload) ----------------
-  app.post('/v2/parse', async (c) => {
+  app.post('/api/v1/parse', async (c) => {
     const ct = c.req.header('content-type') ?? '';
     if (ct.includes('multipart/form-data')) {
       const form = await c.req.formData();
@@ -485,7 +480,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // ---------------- EXTRACT ----------------
-  app.post('/v2/extract', async (c) => {
+  app.post('/api/v1/extract', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     const urls = Array.isArray(body.urls) ? body.urls.map(String) : [];
     const res = await engine.extract({
@@ -499,7 +494,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // ---------------- AGENT ----------------
-  app.post('/v2/agent', async (c) => {
+  app.post('/api/v1/agent', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
       return c.json({ success: false, error: 'Provide "prompt"' }, 400);
@@ -522,14 +517,14 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json({ success: true, id: job.id, status: job.status });
   });
 
-  app.get('/v2/agent/:id', (c) => {
+  app.get('/api/v1/agent/:id', (c) => {
     const job = engine.getAgentJob(c.req.param('id'));
     if (!job) return c.json({ success: false, error: 'Agent job not found' }, 404);
     return c.json(job);
   });
 
   // ---------------- SPECIALIZED FREE SOURCES ----------------
-  app.post('/v2/developer/search', async (c) => {
+  app.post('/api/v1/sources/developer', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.query !== 'string' || !body.query.trim()) {
       return c.json({ success: false, error: 'Provide "query"' }, 400);
@@ -537,7 +532,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(await engine.developerSearch(body.query, typeof body.limit === 'number' ? body.limit : 12));
   });
 
-  app.post('/v2/gov/search', async (c) => {
+  app.post('/api/v1/sources/gov', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.query !== 'string' || !body.query.trim()) {
       return c.json({ success: false, error: 'Provide "query"' }, 400);
@@ -545,7 +540,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(await engine.govSearch(body.query, typeof body.limit === 'number' ? body.limit : 10));
   });
 
-  app.post('/v2/research/search', async (c) => {
+  app.post('/api/v1/sources/papers', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.query !== 'string' || !body.query.trim()) {
       return c.json({ success: false, error: 'Provide "query"' }, 400);
@@ -553,7 +548,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(await engine.researchSearchPapers(body.query, typeof body.limit === 'number' ? body.limit : 10));
   });
 
-  app.post('/v2/research/paper', async (c) => {
+  app.post('/api/v1/sources/paper', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.identifier !== 'string' || !body.identifier.trim()) {
       return c.json({ success: false, error: 'Provide "identifier"' }, 400);
@@ -562,7 +557,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(res, res.success ? 200 : 404);
   });
 
-  app.post('/v2/research/read', async (c) => {
+  app.post('/api/v1/sources/paper/read', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.identifier !== 'string' || !body.identifier.trim()) {
       return c.json({ success: false, error: 'Provide "identifier"' }, 400);
@@ -571,7 +566,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(res, res.success ? 200 : 404);
   });
 
-  app.post('/v2/research/related', async (c) => {
+  app.post('/api/v1/sources/paper/related', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.identifier !== 'string' || !body.identifier.trim()) {
       return c.json({ success: false, error: 'Provide "identifier"' }, 400);
@@ -580,7 +575,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(res, res.success ? 200 : 404);
   });
 
-  app.post('/v2/research/protein', async (c) => {
+  app.post('/api/v1/sources/protein', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.query !== 'string' || !body.query.trim()) {
       return c.json({ success: false, error: 'Provide "query"' }, 400);
@@ -590,9 +585,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // ---------------- MONITORS ----------------
-  app.get('/v2/monitors', (c) => c.json({ success: true, monitors: engine.listMonitors() }));
+  app.get('/api/v1/monitors', (c) => c.json({ success: true, monitors: engine.listMonitors() }));
 
-  app.post('/v2/monitors', async (c) => {
+  app.post('/api/v1/monitors', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.url !== 'string' || !body.url.trim()) {
       return c.json({ success: false, error: 'Provide "url"' }, 400);
@@ -610,13 +605,13 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json({ success: true, monitor: m }, 201);
   });
 
-  app.get('/v2/monitors/:id', (c) => {
+  app.get('/api/v1/monitors/:id', (c) => {
     const m = engine.getMonitor(c.req.param('id'));
     if (!m) return c.json({ success: false, error: 'Monitor not found' }, 404);
     return c.json({ success: true, monitor: m });
   });
 
-  app.patch('/v2/monitors/:id', async (c) => {
+  app.patch('/api/v1/monitors/:id', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     const updated = engine.updateMonitor(c.req.param('id'), {
       name: typeof body.name === 'string' ? body.name : undefined,
@@ -632,12 +627,12 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json({ success: true, monitor: updated });
   });
 
-  app.delete('/v2/monitors/:id', (c) => {
+  app.delete('/api/v1/monitors/:id', (c) => {
     const ok = engine.deleteMonitor(c.req.param('id'));
     return c.json({ success: ok }, ok ? 200 : 404);
   });
 
-  app.post('/v2/monitors/:id/run', async (c) => {
+  app.post('/api/v1/monitors/:id/run', async (c) => {
     try {
       const check = await engine.runMonitor(c.req.param('id'));
       return c.json({ success: true, check });
@@ -646,20 +641,20 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     }
   });
 
-  app.get('/v2/monitors/:id/checks', (c) => {
+  app.get('/api/v1/monitors/:id/checks', (c) => {
     const limit = Number.parseInt(c.req.query('limit') ?? '50', 10) || 50;
     return c.json({ success: true, checks: engine.listMonitorChecks(c.req.param('id'), limit) });
   });
 
-  app.get('/v2/monitors/:id/checks/:checkId', (c) => {
+  app.get('/api/v1/monitors/:id/checks/:checkId', (c) => {
     const check = engine.getMonitorCheck(c.req.param('id'), c.req.param('checkId'));
     if (!check) return c.json({ success: false, error: 'Check not found' }, 404);
     return c.json({ success: true, check });
   });
 
   // ---------------- SKILLS, USAGE, JOBS, CACHE, FEEDBACK ----------------
-  app.get('/v2/skills', (c) => c.json({ success: true, skills: engine.listSkills() }));
-  app.post('/v2/skills', async (c) => {
+  app.get('/api/v1/skills', (c) => c.json({ success: true, skills: engine.listSkills() }));
+  app.post('/api/v1/skills', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (!body.name || !body.description || !body.content) {
       return c.json({ success: false, error: 'name, description, and content are required' }, 400);
@@ -673,7 +668,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     });
     return c.json({ success: true, skill }, 201);
   });
-  app.delete('/v2/skills/:id', (c) => {
+  app.delete('/api/v1/skills/:id', (c) => {
     const ok = engine.deleteSkill(c.req.param('id'));
     return c.json({ success: ok }, ok ? 200 : 404);
   });
@@ -689,11 +684,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       ...summary,
     });
   };
-  app.get('/v2/team/credit-usage', (c) => handleUsage(c as never));
-  app.get('/v2/team/credit-usage/historical', (c) => handleUsage(c as never));
-  app.get('/v2/usage', (c) => handleUsage(c as never));
+  app.get('/api/v1/usage', (c) => handleUsage(c as never));
 
-  app.get('/v2/jobs', (c) => {
+  app.get('/api/v1/jobs', (c) => {
     const type = c.req.query('type') as 'crawl' | 'batch' | 'agent' | undefined;
     const jobs = engine.listJobs(type, 50).map((j) => {
       if (j.type === 'crawl') {
@@ -707,9 +700,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json({ success: true, jobs });
   });
 
-  app.get('/v2/cache', (c) => c.json({ success: true, ...engine.getCacheStats() }));
-  app.delete('/v2/cache', (c) => c.json({ success: true, cleared: engine.clearCache() }));
-  app.post('/v2/feedback', async (c) => {
+  app.get('/api/v1/cache', (c) => c.json({ success: true, ...engine.getCacheStats() }));
+  app.delete('/api/v1/cache', (c) => c.json({ success: true, cleared: engine.clearCache() }));
+  app.post('/api/v1/feedback', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     return c.json(engine.recordFeedback(String(body.kind ?? 'general'), body));
   });
@@ -727,10 +720,6 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   };
 
   app.all('/mcp', async (c) => {
-    await handleStreamableMcp(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
-    return RESPONSE_ALREADY_SENT;
-  });
-  app.all('/v2/mcp', async (c) => {
     await handleStreamableMcp(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
     return RESPONSE_ALREADY_SENT;
   });
@@ -759,7 +748,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   if (webDist) {
     app.get('*', (c) => {
       const reqPath = c.req.path;
-      if (reqPath.startsWith('/v2/') || reqPath.startsWith('/v1/')) {
+      if (reqPath.startsWith('/api/')) {
         return c.json({ success: false, error: `Route not found: ${reqPath}` }, 404);
       }
       const asset = safeReadStatic(webDist, reqPath);
@@ -784,7 +773,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       c.json({
         name: 'BrowserUsable API',
         version: VERSION,
-        docs: '/v2/openapi.json',
+        docs: '/api/v1/openapi.json',
         health: '/health',
         mcp: '/mcp',
         note: 'Build @browserusable/web to enable the interactive playground UI at /.',

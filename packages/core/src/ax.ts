@@ -86,9 +86,8 @@ function compactText(raw: string | undefined, max = 90): string {
 }
 
 /**
- * Builds a compact, numbered accessibility/interactive representation of an HTML document
- * (inspired by browser-use's ax tree state). Gives agents unambiguous numeric targets
- * (e.g. click index=3, fill index=1 text="query") using far fewer tokens than raw HTML.
+ * Builds a compact, numbered accessibility/interactive representation of an HTML document.
+ * Gives agents unambiguous numeric targets (e.g. click index=3, fill index=1 text="query") using far fewer tokens than raw HTML.
  */
 export function buildIndexedState(
   html: string,

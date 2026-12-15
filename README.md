@@ -1,38 +1,32 @@
 # BrowserUsable
 
-**100% free, zero-API-key, local-first recreation of [Firecrawl](https://github.com/firecrawl/firecrawl) and [Firecrawl MCP Server](https://github.com/firecrawl/firecrawl-mcp-server)** — rebuilt in clean MIT-licensed TypeScript with an interactive Web Playground, Firecrawl v2-compatible REST API, full 33-tool MCP server (`stdio`, Streamable HTTP, and SSE), CLI, and drop-in JS/Python SDKs.
+**Independent, 100% free, zero-API-key, local-first web scraping, search, crawling, extraction, monitoring, and multi-tab browser workbench** — built in MIT-licensed TypeScript with an interactive Web Playground, BrowserUsable REST API (`/api/v1`), 34-tool MCP server (`stdio`, Streamable HTTP, and SSE), CLI, and zero-dependency JS/Python SDKs.
 
-No Redis. No Postgres. No Docker required. No account. No credit limits. `$0.00`.
+No required API keys. No credit limits. No Redis, Postgres, or Docker required.
 
----
+## Highlights
 
-## Why BrowserUsable?
-
-| Feature | Firecrawl Cloud / Keyless | Firecrawl Local + Self-Hosted | **BrowserUsable (MIT)** |
-| --- | --- | --- | --- |
-| License | Cloud / AGPL-3.0 | Rust binary / AGPL-3.0 + Docker | **MIT** |
-| API key / signup | Required for full tools (keyless = 3 tools) | Cloud required for Search/Agent/Interact/Monitor | **Never required** |
-| Infrastructure | Managed cloud | Redis + Postgres + Playwright containers | **Single Node 22+ process (embedded SQLite)** |
-| Scrape (Markdown, HTML, Links, Images, Metadata) | Credits | Local | **Free, unlimited, cached** |
-| Branding extraction (`colors`, `fonts`, `logo`, `cssVariables`) | Cloud | Cloud | **Free & local** |
-| Extractive Summary & Token Savings Telemetry | Limited | — | **Built-in (`~%` tokens saved)** |
-| Crawl & Map (sitemap `.xml`/`.gz`, RSS/Atom, SimHash dedup) | Credits | Local | **Free + live SSE progress stream** |
-| Document Parse (PDF, DOCX, CSV, TSV, JSON, XML/RSS, HTML) | Credits / uploads | Partial | **Free (URL, file, or multipart upload)** |
-| Structured JSON Extraction | Paid LLM | Cloud | **Free heuristics + optional Ollama/OpenAI/Anthropic** |
-| Web Search | Credits | Cloud | **Free multi-provider RRF (DDG, Wikipedia, HN, GitHub + optional SearXNG/Brave/Serper/Tavily)** |
-| Developer / Gov / Research / UniProt Protein Tools | Credits / Alexandria | Cloud | **Free open APIs (GitHub, npm, SO, Federal Register, OpenAlex, arXiv, UniProtKB)** |
-| Stateful `interact` Sessions | Cloud browser | — | **Built-in Virtual DOM + auto Playwright** |
-| Autonomous Research `agent` | Credits | — | **Free extractive mode + optional LLM upgrade** |
-| Page Change `monitor_*` + Unified Diffs | Credits | — | **Built-in scheduler + persistent unified diff history** |
-| Full MCP Server (`stdio`, Streamable HTTP, SSE) | 3 tools keyless / 34 w/ key | Proxies cloud | **33 tools + Resources + Prompts, all local & free** |
-| Interactive Web Playground UI | Cloud dashboard | — | **Built-in at `http://localhost:3002/`** |
-| Drop-in SDKs | JS / Python | Set `api_url` | **JS + zero-dep Python (`Firecrawl` alias included)** |
-
----
+| Capability | BrowserUsable (MIT, Local-First) |
+| --- | --- |
+| License & Cost | **MIT · $0 forever · Unlimited local usage** |
+| External Infra | **None** (`node:sqlite` + JSON fallback) |
+| REST API | **`/api/v1/*`** + OpenAPI 3.1 (`/api/v1/openapi.json`) + SSE crawl stream |
+| Scrape Formats | `markdown`, **`ax`** (compact indexed accessibility tree), `html`, `rawHtml`, `links`, `images`, `summary`, `branding`, `json`, `screenshot` |
+| Site Discovery (`map`) | **`/llms.txt` & `/llms-full.txt`**, `robots.txt`, `sitemap.xml` (incl. `.gz`), RSS/Atom feeds, HTML links |
+| Crawling & Batch | Concurrent BFS crawl, path include/exclude, **SimHash near-duplicate skip**, live SSE progress |
+| Document Parser | Local PDF, DOCX, CSV/TSV, JSON, XML/RSS/Atom, HTML, Markdown, text (URL, file, or 25 MB multipart upload) |
+| Structured Extraction | Free heuristic extractor (JSON-LD, tables, meta, regex); optional Ollama / OpenAI / Anthropic upgrade |
+| Multi-Source Search | Free fusion: web, developer (GitHub, npm, Stack Overflow, HN), US Federal Register, OpenAlex, arXiv, UniProtKB |
+| Interactive Sessions | Multi-tab stateful sessions, numeric **`[N]`** indexed actions, `stateDiff`, replayable `actionLog`, persistent cookie profiles (`/api/v1/profiles`) |
+| Browser Engines | Zero-dep HTTP + SPA hydration + Virtual DOM by default; **raw CDP client** (`BROWSERUSABLE_CDP_URL` or local Chrome via Node 22 native `WebSocket`); optional Playwright |
+| Security & Guardrails | SSRF blocking, `robots.txt`, `allowedDomains`/`prohibitedDomains` globs, domain-scoped `secrets` vault with `<secret:name>` redaction, 5 MB JSON / 25 MB upload limits |
+| MCP Server | **34 `browserusable_*` tools** + 3 resources + 2 prompts (`stdio`, Streamable HTTP `/mcp`, SSE `/sse`) |
+| SDKs & CLI | Zero-dep JS/TS & Python `BrowserUsable` clients + `browserusable` / `bu` CLI |
+| Web Playground | 9-view React + Vite dashboard served at `/` |
 
 ## Quick Start
 
-**Requirements:** Node.js `>= 22.0.0`
+Requires **Node.js >= 22** (no Python/Docker needed to run the server).
 
 ```bash
 npm install
@@ -40,215 +34,144 @@ npm run build
 npm start
 ```
 
-That launches everything on port **3002**:
+Open:
+- **Web Playground:** `http://localhost:3002/`
+- **REST API:** `http://localhost:3002/api/v1/scrape`
+- **OpenAPI 3.1 Spec:** `http://localhost:3002/api/v1/openapi.json`
+- **MCP Streamable HTTP:** `http://localhost:3002/mcp`
+- **MCP SSE:** `http://localhost:3002/sse`
+- **Health:** `http://localhost:3002/health`
 
-- **Web Playground & Dashboard:** `http://localhost:3002/`
-- **REST API (Firecrawl v2 + v1 aliases):** `http://localhost:3002/v2/scrape`
-- **OpenAPI 3.1 Spec:** `http://localhost:3002/v2/openapi.json`
-- **Embedded MCP Streamable HTTP:** `http://localhost:3002/mcp` (and `/v2/mcp`)
-- **Embedded MCP SSE:** `http://localhost:3002/sse`
+*(If running behind a TLS-inspecting proxy, set `NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt`.)*
 
-Run the automated test suites:
+## MCP Server (34 `browserusable_*` Tools)
 
-```bash
-npm test            # Core, security, REST API, SSE, JS SDK, MCP HTTP & stdio, live GitHub/npm smoke test
-npm run test:python # Zero-dependency Python SDK tests
-```
-
----
-
-## MCP Server (34 Tools, Zero API Key)
-
-### Auto-Configure Claude Desktop, Cursor, Windsurf, or VS Code
+Run standalone over `stdio`, Streamable HTTP, or SSE — or use the embedded `/mcp` and `/sse` endpoints inside `browserusable serve`.
 
 ```bash
+# Auto-configure Claude Desktop, Cursor, Windsurf, or VS Code (creates .bak backup)
 node packages/cli/dist/index.js init --client all
+
+# Or run standalone
+node packages/mcp/dist/index.js                      # stdio (default)
+node packages/mcp/dist/index.js --transport http --port 3003
+node packages/mcp/dist/index.js --transport sse --port 3003
 ```
 
-*(Automatically creates `.bak` backups before updating client config files.)*
+Profiles (`--profile` / `BROWSERUSABLE_MCP_PROFILE`):
+- **`full`** (default): all 34 tools:
+  - Core: `browserusable_scrape`, `browserusable_batch`, `browserusable_map`, `browserusable_crawl`, `browserusable_crawl_status`, `browserusable_crawl_cancel`, `browserusable_parse`, `browserusable_extract`
+  - Search & Research: `browserusable_search`, `browserusable_dev_search`, `browserusable_gov_search`, `browserusable_papers_search`, `browserusable_paper_inspect`, `browserusable_paper_read`, `browserusable_paper_related`, `browserusable_protein_lookup`
+  - Browser Sessions: `browserusable_session`, `browserusable_state`, `browserusable_session_close`
+  - Agent & Monitors: `browserusable_agent`, `browserusable_agent_status`, `browserusable_monitor_create`, `browserusable_monitor_list`, `browserusable_monitor_get`, `browserusable_monitor_update`, `browserusable_monitor_delete`, `browserusable_monitor_run`, `browserusable_monitor_checks`, `browserusable_monitor_check`
+  - Meta: `browserusable_usage`, `browserusable_skill_save`, `browserusable_skill_list`, `browserusable_search_feedback`, `browserusable_feedback`
+- **`core`**: core + search + session tools
+- **`search`**: search + research tools only
 
-### Manual Config (`stdio`)
+Resources: `browserusable://usage`, `browserusable://monitors`, `browserusable://doctor`.  
+Prompts: `research-topic`, `audit-site`.
 
-```json
-{
-  "mcpServers": {
-    "browserusable-mcp": {
-      "command": "node",
-      "args": [
-        "--disable-warning=ExperimentalWarning",
-        "/absolute/path/to/BrowserUsable/packages/mcp/dist/index.js"
-      ]
-    }
-  }
-}
-```
-
-### Manual Config (`Streamable HTTP`)
-
-When `npm start` is running:
-
-```json
-{
-  "mcpServers": {
-    "browserusable": {
-      "url": "http://localhost:3002/mcp"
-    }
-  }
-}
-```
-
-### Profiles
-
-Select a smaller tool surface with `--profile full|core|search` (or `BROWSERUSABLE_MCP_PROFILE`):
-
-- **`full`** (default): all 34 tools (`firecrawl_scrape`, `firecrawl_batch_scrape`, `firecrawl_map`, `firecrawl_crawl`, `firecrawl_check_crawl_status`, `firecrawl_cancel_crawl`, `firecrawl_parse`, `firecrawl_extract`, `firecrawl_search`, `firecrawl_developer_search`, `firecrawl_gov_search`, `firecrawl_research_*`, `firecrawl_interact`, `firecrawl_browser_state`, `firecrawl_interact_stop`, `firecrawl_agent`, `firecrawl_agent_status`, `firecrawl_monitor_*`, `firecrawl_credit_usage`, `firecrawl_save_skill`, `firecrawl_list_skills`, feedback tools).
-
-## Phase 2 Enhancements (Inspired by `browser-use`)
-
-- **Zero-Playwright Raw CDP Client (`BROWSERUSABLE_CDP_URL`)**: attaches directly to any Chrome/Chromium debugging endpoint via Node 22 native `WebSocket` (or launches local Chrome `--headless=new --remote-debugging-port=0`) for full JS rendering, AX tree capture, and screenshots without installing Playwright.
-- **Compact Indexed AX Tree (`formats: ["ax"]` & `firecrawl_browser_state`)**: renders pages as numbered interactive elements (`[1] link`, `[2] searchbox`, `[3] button`) for unambiguous, low-token agent targeting and semantic `stateDiff` after each action.
-- **Domain Allow/Prohibit Policies (`allowedDomains` / `prohibitedDomains`)**: enforces host/subdomain/port/scheme/path glob policies across `scrape`, `map`, `crawl`, `agent`, and `interact` (including redirects and form submissions).
-- **Domain-Scoped Secrets Vault & Redaction**: pass `secrets: { "https://*.example.com": { password: "..." } }` with `fill_secret` or `<secret:password>` tokens — refused on non-matching domains and redacted to `<secret:name>` in outputs, markdown, AX trees, warnings, and action logs.
-- **Multi-Tab Sessions, Replayable Action Log & Persistent Cookie Profiles**: open/switch/close tabs in `interact`, inspect `actionLog`, and reuse named SQLite/JSON cookie profiles (`/v2/profiles`).
-- **`/llms.txt` & `/llms-full.txt` Auto-Discovery**: `map` automatically discovers and parses AI-friendly site indexes alongside `robots.txt`, `sitemap.xml`, and RSS/Atom feeds.
-- **Safety Hardening**: global 5 MB JSON body-size cap (complementing the 25 MB multipart limit on `/v2/parse`) and no unsandboxed arbitrary host code execution.
-- **`core`**: scrape, batch scrape, map, crawl, parse, extract, search, developer/gov search, interact.
-- **`search`**: web search, developer search, gov search, research papers, and UniProt protein lookup.
-
-Also exposes **MCP Resources** (`browserusable://usage`, `browserusable://monitors`, `browserusable://doctor`) and **MCP Prompts** (`research-topic`, `audit-site`).
-
----
-
-## CLI Usage
+## CLI
 
 ```bash
-# Scrape clean Markdown (with optional formats, frontmatter, or JSON Schema)
-node packages/cli/dist/index.js scrape https://github.com/firecrawl/firecrawl
-node packages/cli/dist/index.js scrape https://example.com --format markdown,summary,branding,links
-
-# Discover site URLs ranked by keyword
-node packages/cli/dist/index.js map https://docs.example.com --search pricing --limit 100
-
-# Crawl and save one Markdown file per page
-node packages/cli/dist/index.js crawl https://docs.example.com --limit 25 --out ./pages
-
-# Batch scrape
-node packages/cli/dist/index.js batch https://a.com https://b.com
-
-# Free multi-provider search (with optional full-page scrape)
-node packages/cli/dist/index.js search "model context protocol" --limit 5 --scrape
-
-# Parse PDF, DOCX, CSV, TSV, JSON, XML/RSS/Atom, HTML, Markdown
+node packages/cli/dist/index.js scrape https://example.com
+node packages/cli/dist/index.js scrape https://example.com -f ax --allow-domains example.com
+node packages/cli/dist/index.js map https://example.com --search docs
+node packages/cli/dist/index.js crawl https://example.com --limit 10 -o ./out
+node packages/cli/dist/index.js search "model context protocol" --limit 5
 node packages/cli/dist/index.js parse ./report.pdf
-
-# Structured extraction & autonomous research agent
-node packages/cli/dist/index.js extract https://example.com --schema schema.json
-node packages/cli/dist/index.js agent "Summarize key features of BrowserUsable" --url https://github.com/schoolonline12341-source/BrowserUsable
-
-# Page-change monitors, diagnostics & usage
-node packages/cli/dist/index.js monitor create https://example.com/pricing --name Pricing --interval 3600
+node packages/cli/dist/index.js agent "Summarize Model Context Protocol transports"
+node packages/cli/dist/index.js monitor create https://example.com --interval 3600
 node packages/cli/dist/index.js doctor
 node packages/cli/dist/index.js usage
 ```
 
----
+## REST API (`/api/v1`)
 
-## Drop-In SDKs
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health`, `/api/v1/health` | Health check (`quotaMode: "unlimited"`) |
+| `POST` | `/api/v1/scrape` | Scrape URL (`markdown`, `ax`, `html`, `links`, `branding`, `summary`, `json`, `screenshot`) |
+| `POST` | `/api/v1/batch` | Start concurrent batch scrape job |
+| `GET` / `DELETE` | `/api/v1/batch/:id` | Check or cancel batch job |
+| `POST` | `/api/v1/map` | Discover URLs (`/llms.txt`, `robots.txt`, `sitemap.xml`, feeds, HTML) |
+| `POST` | `/api/v1/crawl` | Start async crawl job with SimHash dedup |
+| `GET` | `/api/v1/crawl/:id/stream` | Live SSE crawl progress stream |
+| `POST` | `/api/v1/search` | Free multi-provider web search |
+| `POST` | `/api/v1/parse` | Parse document (JSON body or 25 MB multipart upload) |
+| `POST` | `/api/v1/extract` | Structured schema extraction |
+| `POST` / `GET` | `/api/v1/agent`, `/api/v1/agent/:id` | Autonomous multi-step research agent |
+| `POST` / `GET` / `DELETE` | `/api/v1/session`, `/api/v1/session/:sessionId` | Multi-tab interactive session (indexed `[N]`, secrets redaction, profiles, `stateDiff`) |
+| `GET` / `DELETE` | `/api/v1/profiles`, `/api/v1/profiles/:name` | Manage persistent cookie profiles |
+| `POST` | `/api/v1/sources/developer` | GitHub, npm, Stack Overflow, Hacker News search |
+| `POST` | `/api/v1/sources/gov` | US Federal Register search |
+| `POST` | `/api/v1/sources/papers` | OpenAlex + arXiv search (plus `/paper`, `/paper/read`, `/paper/related`) |
+| `POST` | `/api/v1/sources/protein` | UniProtKB lookup |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/v1/monitors`, `/api/v1/monitors/:id` | Manage page-change monitors & unified diffs |
+| `GET` | `/api/v1/usage` | Local usage, cache hit rate & token savings |
+| `GET` | `/api/v1/doctor` | System, browser/CDP, LLM & provider diagnostics |
+| `GET` | `/api/v1/mcp-tools` | Live 34-tool MCP catalog |
+
+## SDKs
 
 ### JavaScript / TypeScript (`@browserusable/sdk`)
 
 ```ts
 import { BrowserUsable } from '@browserusable/sdk';
-// Or drop-in migration alias: import { Firecrawl } from '@browserusable/sdk';
 
 const app = new BrowserUsable({ apiUrl: 'http://localhost:3002' });
 
-const doc = await app.scrape('https://github.com/firecrawl/firecrawl', {
-  formats: ['markdown', 'summary', 'branding', 'links'],
+const doc = await app.scrape('https://example.com', {
+  formats: ['markdown', 'ax', 'summary'],
+  allowedDomains: ['example.com'],
 });
 console.log(doc.markdown);
-console.log(doc.metadata.tokenSavingsPercent);
+
+const sess = await app.session('https://example.com', { profile: 'research-bot' });
+console.log(sess.axState);
 ```
 
 ### Python (`sdk/python`, zero external dependencies)
 
 ```python
-from browserusable import BrowserUsable  # or: from browserusable import Firecrawl
+from browserusable import BrowserUsable
 
 app = BrowserUsable(api_url="http://localhost:3002")
 
-doc = app.scrape("https://github.com/firecrawl/firecrawl", formats=["markdown"])
+doc = app.scrape("https://example.com", formats=["markdown", "ax"])
 print(doc["markdown"])
 
-crawl = app.crawl("https://docs.example.com", limit=10)
-print(crawl["completed"], "pages crawled")
+results = app.search("model context protocol", limit=5)
+print(results)
 ```
 
----
+## Optional Enhancements (Zero Required)
 
-## REST API Overview
+| Env Var | Effect |
+| --- | --- |
+| `BROWSERUSABLE_CDP_URL` | Attach to a remote Chrome/Chromium CDP endpoint via Node 22 native `WebSocket` (no Playwright required) |
+| `BROWSERUSABLE_CHROME_PATH` | Explicit path to local Chrome/Chromium executable |
+| `BROWSERUSABLE_DATA_DIR` | Custom SQLite/JSON storage directory (default `.browserusable`) |
+| `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*` |
+| `BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true` | Allow scraping localhost / private IPs (disabled by default for SSRF safety) |
+| `OLLAMA_URL` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional LLM upgrade for schema extraction & agent synthesis |
+| `SEARXNG_URL` / `BRAVE_API_KEY` / `SERPER_API_KEY` / `TAVILY_API_KEY` | Optional extra search providers |
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/health`, `/v2/health` | Health check |
-| `POST` | `/v2/scrape` (`/v1/scrape`) | Scrape a single URL |
-| `POST` | `/v2/batch/scrape` | Start concurrent batch scrape (`GET`/`DELETE /:id`) |
-| `POST` | `/v2/map` (`/v1/map`) | Discover and rank URLs |
-| `POST` | `/v2/crawl` (`/v1/crawl`) | Start crawl (`GET`/`DELETE /:id`, `GET /:id/stream` SSE) |
-| `POST` | `/v2/search` (`/v1/search`) | Multi-provider free search + optional scraping |
-| `POST` | `/v2/parse` | Parse URL, base64, local file, or `multipart/form-data` upload |
-| `POST` | `/v2/extract` | Schema-driven structured extraction |
-| `POST` | `/v2/agent` | Start autonomous research agent (`GET /:id`) |
-| `POST` | `/v2/interact` | Stateful session (`POST`/`DELETE /v2/scrape/:scrapeId/interact`) |
-| `POST` | `/v2/developer/search` | GitHub repos/issues, npm, Stack Overflow, HN |
-| `POST` | `/v2/gov/search` | US Federal Register regulatory search |
-| `POST` | `/v2/research/search`, `/paper`, `/read`, `/related`, `/protein` | OpenAlex, arXiv & UniProtKB |
-| `CRUD` | `/v2/monitors` | Create/list/update/delete, `POST /:id/run`, `GET /:id/checks` |
-| `GET` | `/v2/team/credit-usage`, `/v2/usage` | Local usage, cache hit rate & token savings |
-| `GET/DELETE` | `/v2/cache` | Cache stats & purge |
-| `GET` | `/v2/doctor`, `/v2/mcp-tools`, `/v2/openapi.json` | Diagnostics, tool catalog & OpenAPI 3.1 |
-| `ALL/GET` | `/mcp`, `/v2/mcp`, `/sse`, `/messages` | Embedded MCP transports |
+## Testing
 
----
-
-## Optional Free & Cloud Upgrades (All Off by Default)
-
-BrowserUsable works out of the box with zero configuration. Set environment variables only if you want upgrades:
-
-- **Headless browser rendering & screenshots:** Install system Chrome/Chromium and optional `npm install playwright-core`. Auto-detected on startup!
-- **LLM extraction & agent synthesis:** `OLLAMA_URL=http://localhost:11434` (free local!) or `OPENAI_API_KEY` / `OPENAI_BASE_URL` or `ANTHROPIC_API_KEY`.
-- **Extra search backends:** `SEARXNG_URL` (free self-hosted!) or `BRAVE_API_KEY` / `SERPER_API_KEY` / `TAVILY_API_KEY`.
-- **Auth (optional):** Set `BROWSERUSABLE_API_KEY` to require `Authorization: Bearer <key>` on `/v2/*`.
-- **Storage path:** `BROWSERUSABLE_DATA_DIR` (defaults to `./.browserusable`). Uses Node 22 built-in `node:sqlite` with automatic JSON persistence fallback (`BROWSERUSABLE_STORE=json`).
-- **Docker:** `docker compose up --build` (single service; add `--profile search` for SearXNG or `--profile llm` for Ollama).
-
----
-
-## Security Defaults
-
-- **SSRF Protection:** Blocks loopback, RFC1918 private networks, link-local, cloud metadata (`169.254.169.254`), embedded credentials, and non-HTTP schemes on every request, redirect hop, and webhook. Override only for trusted local testing via `BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true`.
-- **Robots.txt:** Respected by default (`BROWSERUSABLE_RESPECT_ROBOTS=true`).
-- **Safe Static & File Serving:** Path-traversal and symlink-escape guards on both `/v2/parse` local files and the Web Playground static file server.
-- **No Unbounded Secrets:** API keys never leave the server and are completely optional.
-
----
-
-## Repository Layout
-
+```bash
+npm run build
+npm test
+npm run test:python
 ```
-BrowserUsable/
-├── packages/
-│   ├── core/    # Scraping, crawling, mapping, parsing, search, sources, interact, monitor, agent, SQLite store
-│   ├── mcp/     # 33-tool MCP server (stdio, Streamable HTTP, SSE)
-│   ├── api/     # Hono REST API v2 + SSE + OpenAPI 3.1 + embedded MCP + static UI host
-│   ├── cli/     # Unified CLI (scrape, map, crawl, batch, search, parse, extract, agent, monitor, serve, mcp, init, doctor, usage)
-│   └── web/     # React 19 + Vite interactive Web Playground & Dashboard
-├── sdk/
-│   ├── js/      # Zero-dep JS/TS SDK (@browserusable/sdk)
-│   └── python/  # Zero-dep Python SDK (browserusable)
-└── tests/       # End-to-end Vitest integration suite
+
+## Docker
+
+```bash
+docker compose up --build                    # single-service default
+docker compose --profile full up --build     # optional SearXNG + Ollama
 ```
 
 ## License
 
-[MIT](./LICENSE)
+MIT © 2026 ace

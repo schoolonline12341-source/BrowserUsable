@@ -37,7 +37,7 @@ export function MonitorsView() {
   const [error, setError] = useState('');
 
   const refresh = async () => {
-    const res = await apiFetch<{ monitors: Monitor[] }>('/v2/monitors');
+    const res = await apiFetch<{ monitors: Monitor[] }>('/api/v1/monitors');
     setMonitors(res.monitors);
   };
 
@@ -47,7 +47,7 @@ export function MonitorsView() {
 
   const openMonitor = async (m: Monitor) => {
     setSelected(m);
-    const res = await apiFetch<{ checks: MonitorCheck[] }>(`/v2/monitors/${m.id}/checks`);
+    const res = await apiFetch<{ checks: MonitorCheck[] }>(`/api/v1/monitors/${m.id}/checks`);
     setChecks(res.checks);
   };
 
@@ -56,7 +56,7 @@ export function MonitorsView() {
     if (!newUrl.trim()) return;
     setError('');
     try {
-      const res = await apiFetch<{ monitor: Monitor }>('/v2/monitors', {
+      const res = await apiFetch<{ monitor: Monitor }>('/api/v1/monitors', {
         method: 'POST',
         body: JSON.stringify({ name: newName.trim() || undefined, url: newUrl.trim(), intervalSeconds: newInterval }),
       });
@@ -73,7 +73,7 @@ export function MonitorsView() {
     setLoading(true);
     setError('');
     try {
-      await apiFetch(`/v2/monitors/${id}/run`, { method: 'POST' });
+      await apiFetch(`/api/v1/monitors/${id}/run`, { method: 'POST' });
       await refresh();
       const target = monitors.find((m) => m.id === id) ?? selected;
       if (target) await openMonitor(target);
@@ -85,7 +85,7 @@ export function MonitorsView() {
   };
 
   const remove = async (id: string) => {
-    await apiFetch(`/v2/monitors/${id}`, { method: 'DELETE' });
+    await apiFetch(`/api/v1/monitors/${id}`, { method: 'DELETE' });
     if (selected?.id === id) {
       setSelected(null);
       setChecks([]);

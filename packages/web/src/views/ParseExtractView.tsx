@@ -4,7 +4,7 @@ import { apiFetch } from '../api';
 
 export function ParseExtractView() {
   const [url, setUrl] = useState('');
-  const [extractUrl, setExtractUrl] = useState('https://github.com/firecrawl/firecrawl');
+  const [extractUrl, setExtractUrl] = useState('https://example.com');
   const [schemaText, setSchemaText] = useState(
     JSON.stringify(
       {
@@ -33,7 +33,7 @@ export function ParseExtractView() {
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await apiFetch<Record<string, unknown>>('/v2/parse', { method: 'POST', body: fd });
+      const res = await apiFetch<Record<string, unknown>>('/api/v1/parse', { method: 'POST', body: fd });
       setParsed(res);
     } catch (err) {
       setError((err as Error).message);
@@ -49,7 +49,7 @@ export function ParseExtractView() {
     setError('');
     setParsed(null);
     try {
-      const res = await apiFetch<Record<string, unknown>>('/v2/parse', {
+      const res = await apiFetch<Record<string, unknown>>('/api/v1/parse', {
         method: 'POST',
         body: JSON.stringify({ url: url.trim() }),
       });
@@ -68,7 +68,7 @@ export function ParseExtractView() {
     setExtracted(null);
     try {
       const schema = JSON.parse(schemaText);
-      const res = await apiFetch<Record<string, unknown>>('/v2/extract', {
+      const res = await apiFetch<Record<string, unknown>>('/api/v1/extract', {
         method: 'POST',
         body: JSON.stringify({ urls: [extractUrl.trim()], schema }),
       });

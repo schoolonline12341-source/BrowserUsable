@@ -216,7 +216,6 @@ export interface CrawlJob {
   total: number;
   completed: number;
   skipped: number;
-  creditsUsed: number;
   expiresAt: string;
   createdAt: string;
   updatedAt: string;
@@ -241,7 +240,6 @@ export interface BatchScrapeJob {
   status: JobStatus;
   total: number;
   completed: number;
-  creditsUsed: number;
   expiresAt: string;
   createdAt: string;
   updatedAt: string;
@@ -405,7 +403,7 @@ export interface ActionTraceEntry {
 
 export interface InteractRequest {
   url?: string;
-  scrapeId?: string;
+  sessionId?: string;
   prompt?: string;
   code?: string;
   actions?: ScrapeAction[];
@@ -421,7 +419,7 @@ export interface InteractRequest {
 }
 
 export interface InteractSessionState {
-  scrapeId: string;
+  sessionId: string;
   url: string;
   title?: string;
   mode: 'browser' | 'cdp' | 'virtual-dom';
@@ -440,7 +438,7 @@ export interface InteractSessionState {
 
 export interface InteractResult {
   success: boolean;
-  scrapeId: string;
+  sessionId: string;
   url: string;
   title?: string;
   mode: 'browser' | 'cdp' | 'virtual-dom';
@@ -559,8 +557,7 @@ export interface UsageSummary {
   totalMarkdownTokens: number;
   tokensSaved: number;
   tokenSavingsPercent: number;
-  creditsUsed: number;
-  remainingCredits: 'unlimited';
+  quotaMode: 'unlimited';
   costUsd: 0;
   estimatedCloudCostSavedUsd: number;
   byOperation: Record<string, { count: number; avgDurationMs: number; errors: number; tokensSaved: number }>;

@@ -445,27 +445,27 @@ export class BrowserUsableStore {
       this.db.prepare(
         `INSERT INTO interact_sessions (scrape_id, payload_json, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(scrape_id) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at`
-      ).run(session.scrapeId, payload, session.updatedAt);
+      ).run(session.sessionId, payload, session.updatedAt);
       return;
     }
-    this.mem.sessions[session.scrapeId] = session;
+    this.mem.sessions[session.sessionId] = session;
     this.scheduleFlush();
   }
 
-  getSession(scrapeId: string): InteractSessionState | null {
+  getSession(sessionId: string): InteractSessionState | null {
     if (this.db) {
-      const row = this.db.prepare('SELECT payload_json FROM interact_sessions WHERE scrape_id = ?').get(scrapeId);
+      const row = this.db.prepare('SELECT payload_json FROM interact_sessions WHERE scrape_id = ?').get(sessionId);
       return row ? (JSON.parse(String(row.payload_json)) as InteractSessionState) : null;
     }
-    return this.mem.sessions[scrapeId] ?? null;
+    return this.mem.sessions[sessionId] ?? null;
   }
 
-  deleteSession(scrapeId: string): void {
+  deleteSession(sessionId: string): void {
     if (this.db) {
-      this.db.prepare('DELETE FROM interact_sessions WHERE scrape_id = ?').run(scrapeId);
+      this.db.prepare('DELETE FROM interact_sessions WHERE scrape_id = ?').run(sessionId);
       return;
     }
-    delete this.mem.sessions[scrapeId];
+    delete this.mem.sessions[sessionId];
     this.scheduleFlush();
   }
 
@@ -628,8 +628,7 @@ export class BrowserUsableStore {
       totalMarkdownTokens,
       tokensSaved,
       tokenSavingsPercent,
-      creditsUsed: 0,
-      remainingCredits: 'unlimited',
+      quotaMode: 'unlimited',
       costUsd: 0,
       estimatedCloudCostSavedUsd,
       byOperation,

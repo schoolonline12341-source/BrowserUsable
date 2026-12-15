@@ -34,10 +34,10 @@ export function UsageView() {
 
   const loadAll = async () => {
     const [u, d, c, p] = await Promise.all([
-      apiFetch<UsageData>('/v2/usage'),
-      apiFetch<DoctorData>('/v2/doctor'),
-      apiFetch<{ entries: number; bytes: number }>('/v2/cache'),
-      apiFetch<{ profiles: Array<{ name: string; lastUrl?: string; updatedAt: string; cookies: Record<string, string> }> }>('/v2/profiles'),
+      apiFetch<UsageData>('/api/v1/usage'),
+      apiFetch<DoctorData>('/api/v1/doctor'),
+      apiFetch<{ entries: number; bytes: number }>('/api/v1/cache'),
+      apiFetch<{ profiles: Array<{ name: string; lastUrl?: string; updatedAt: string; cookies: Record<string, string> }> }>('/api/v1/profiles'),
     ]);
     setUsage(u);
     setDoctor(d);
@@ -46,7 +46,7 @@ export function UsageView() {
   };
 
   const deleteProfile = async (name: string) => {
-    await apiFetch(`/v2/profiles/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    await apiFetch(`/api/v1/profiles/${encodeURIComponent(name)}`, { method: 'DELETE' });
     await loadAll();
   };
 
@@ -55,7 +55,7 @@ export function UsageView() {
   }, []);
 
   const clearCache = async () => {
-    await apiFetch('/v2/cache', { method: 'DELETE' });
+    await apiFetch('/api/v1/cache', { method: 'DELETE' });
     await loadAll();
   };
 

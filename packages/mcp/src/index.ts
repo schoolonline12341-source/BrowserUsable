@@ -75,10 +75,6 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
     await handleStreamable(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
     return RESPONSE_ALREADY_SENT;
   });
-  app.all('/v2/mcp', async (c) => {
-    await handleStreamable(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
-    return RESPONSE_ALREADY_SENT;
-  });
 
   app.get('/sse', async (c) => {
     const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
@@ -101,7 +97,7 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
   });
 
   serve({ fetch: app.fetch, port, hostname: host }, () => {
-    console.error(`BrowserUsable MCP server listening on http://${host}:${port} (POST /mcp, /v2/mcp, GET /sse)`);
+    console.error(`BrowserUsable MCP server listening on http://${host}:${port} (POST /mcp, GET /sse)`);
   });
 }
 

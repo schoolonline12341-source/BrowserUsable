@@ -8,8 +8,7 @@ export default defineConfig({
     port: 5173,
     allowedHosts: true,
     proxy: {
-      '/v2': 'http://127.0.0.1:3002',
-      '/v1': 'http://127.0.0.1:3002',
+      '/api': 'http://127.0.0.1:3002',
       '/health': 'http://127.0.0.1:3002',
       '/mcp': 'http://127.0.0.1:3002',
       '/sse': 'http://127.0.0.1:3002',

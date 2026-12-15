@@ -40,7 +40,7 @@ interface ScrapePayload {
     estimatedMarkdownTokens: number;
     tokenSavingsPercent: number;
     durationMs: number;
-    scrapeId: string;
+    sessionId: string;
     author?: string;
     publishedTime?: string;
     warnings?: string[];
@@ -49,7 +49,7 @@ interface ScrapePayload {
 }
 
 export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
-  const [url, setUrl] = useState(initialUrl || 'https://github.com/firecrawl/firecrawl');
+  const [url, setUrl] = useState(initialUrl || 'https://example.com');
   const [formats, setFormats] = useState<string[]>(['markdown', 'links', 'summary', 'branding']);
   const [onlyMainContent, setOnlyMainContent] = useState(true);
   const [frontmatter, setFrontmatter] = useState(false);
@@ -85,7 +85,7 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
       const chosen = formats.length > 0 ? formats : ['markdown'];
       if (schema && !chosen.includes('json')) chosen.push('json');
 
-      const res = await apiFetch<{ success: boolean; data: ScrapePayload; error?: string }>('/v2/scrape', {
+      const res = await apiFetch<{ success: boolean; data: ScrapePayload; error?: string }>('/api/v1/scrape', {
         method: 'POST',
         body: JSON.stringify({
           url: url.trim(),
@@ -149,16 +149,16 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => setUrl('https://github.com/firecrawl/firecrawl')}
+              onClick={() => setUrl('https://example.com')}
             >
-              Sample: firecrawl
+              Sample: example.com
             </button>
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => setUrl('https://github.com/firecrawl/firecrawl-mcp-server')}
+              onClick={() => setUrl('https://github.com/schoolonline12341-source/BrowserUsable')}
             >
-              Sample: mcp-server
+              Sample: BrowserUsable
             </button>
           </div>
         </div>

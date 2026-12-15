@@ -3,8 +3,8 @@ import {
   Activity,
   Bell,
   Bot,
+  Compass,
   FileText,
-  Flame,
   GitBranch,
   Globe,
   Menu,
@@ -80,10 +80,10 @@ export default function App() {
     <div className="app-shell">
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand">
-          <div className="brand-mark"><Flame size={17} /></div>
+          <div className="brand-mark"><Compass size={17} /></div>
           <div style={{ flex: 1 }}>
             <span className="brand-name">BrowserUsable</span>
-            <span className="brand-sub">Free Firecrawl + MCP</span>
+            <span className="brand-sub">Local Web &amp; MCP Workbench</span>
           </div>
           <button
             className="mobile-menu-btn"

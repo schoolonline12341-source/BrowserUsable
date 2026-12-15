@@ -10,8 +10,8 @@ export class BrowserUsable {
   private readonly timeoutMs: number;
 
   constructor(options: ClientOptions = {}) {
-    this.apiUrl = (options.apiUrl ?? process.env.BROWSERUSABLE_API_URL ?? process.env.FIRECRAWL_API_URL ?? 'http://localhost:3002').replace(/\/$/, '');
-    this.apiKey = options.apiKey ?? process.env.BROWSERUSABLE_API_KEY ?? process.env.FIRECRAWL_API_KEY;
+    this.apiUrl = (options.apiUrl ?? process.env.BROWSERUSABLE_API_URL ?? 'http://localhost:3002').replace(/\/$/, '');
+    this.apiKey = options.apiKey ?? process.env.BROWSERUSABLE_API_KEY;
     this.timeoutMs = options.timeoutMs ?? 60_000;
   }
 
@@ -33,7 +33,7 @@ export class BrowserUsable {
   }
 
   async scrape(url: string, options: Record<string, unknown> = {}) {
-    const res = await this.request<{ success: boolean; data: Record<string, unknown> }>('POST', '/v2/scrape', {
+    const res = await this.request<{ success: boolean; data: Record<string, unknown> }>('POST', '/api/v1/scrape', {
       url,
       ...options,
     });
@@ -41,19 +41,19 @@ export class BrowserUsable {
   }
 
   async map(url: string, options: Record<string, unknown> = {}) {
-    return this.request<Record<string, unknown>>('POST', '/v2/map', { url, ...options });
+    return this.request<Record<string, unknown>>('POST', '/api/v1/map', { url, ...options });
   }
 
   async startCrawl(url: string, options: Record<string, unknown> = {}) {
-    return this.request<{ success: boolean; id: string; url: string }>('POST', '/v2/crawl', { url, ...options });
+    return this.request<{ success: boolean; id: string; url: string }>('POST', '/api/v1/crawl', { url, ...options });
   }
 
   async getCrawlStatus(id: string) {
-    return this.request<Record<string, unknown>>('GET', `/v2/crawl/${id}`);
+    return this.request<Record<string, unknown>>('GET', `/api/v1/crawl/${id}`);
   }
 
   async cancelCrawl(id: string) {
-    return this.request<Record<string, unknown>>('DELETE', `/v2/crawl/${id}`);
+    return this.request<Record<string, unknown>>('DELETE', `/api/v1/crawl/${id}`);
   }
 
   async crawl(url: string, options: Record<string, unknown> & { pollIntervalMs?: number } = {}) {
@@ -66,89 +66,94 @@ export class BrowserUsable {
     }
   }
 
-  async startBatchScrape(urls: string[], options: Record<string, unknown> = {}) {
-    return this.request<{ success: boolean; id: string }>('POST', '/v2/batch/scrape', { urls, ...options });
+  async startBatch(urls: string[], options: Record<string, unknown> = {}) {
+    return this.request<{ success: boolean; id: string }>('POST', '/api/v1/batch', { urls, ...options });
   }
 
-  async batchScrape(urls: string[], options: Record<string, unknown> & { pollIntervalMs?: number } = {}) {
+  async batch(urls: string[], options: Record<string, unknown> & { pollIntervalMs?: number } = {}) {
     const { pollIntervalMs = 400, ...rest } = options;
-    const started = await this.startBatchScrape(urls, rest);
+    const started = await this.startBatch(urls, rest);
     while (true) {
-      const status = (await this.request<{ status: string }>('GET', `/v2/batch/scrape/${started.id}`));
+      const status = (await this.request<{ status: string }>('GET', `/api/v1/batch/${started.id}`));
       if (['completed', 'failed', 'cancelled'].includes(status.status)) return status;
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
   }
 
   async search(query: string, options: Record<string, unknown> = {}) {
-    return this.request<Record<string, unknown>>('POST', '/v2/search', { query, ...options });
+    return this.request<Record<string, unknown>>('POST', '/api/v1/search', { query, ...options });
   }
 
   async parse(options: Record<string, unknown>) {
-    return this.request<Record<string, unknown>>('POST', '/v2/parse', options);
+    return this.request<Record<string, unknown>>('POST', '/api/v1/parse', options);
   }
 
   async extract(urls: string[], options: Record<string, unknown> = {}) {
-    return this.request<Record<string, unknown>>('POST', '/v2/extract', { urls, ...options });
+    return this.request<Record<string, unknown>>('POST', '/api/v1/extract', { urls, ...options });
   }
 
   async agent(options: Record<string, unknown> & { wait?: boolean; pollIntervalMs?: number }) {
     const { wait = true, pollIntervalMs = 500, ...rest } = options;
-    const started = await this.request<{ id: string; status: string }>('POST', '/v2/agent', rest);
+    const started = await this.request<{ id: string; status: string }>('POST', '/api/v1/agent', rest);
     if (!wait) return started;
     while (true) {
-      const status = (await this.request<{ status: string }>('GET', `/v2/agent/${started.id}`));
+      const status = (await this.request<{ status: string }>('GET', `/api/v1/agent/${started.id}`));
       if (['completed', 'failed', 'cancelled'].includes(status.status)) return status;
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
   }
 
-  async interact(scrapeIdOrUrl: string, options: Record<string, unknown> = {}) {
-    const isUrl = /^https?:\/\//i.test(scrapeIdOrUrl);
+  async session(sessionIdOrUrl: string, options: Record<string, unknown> = {}) {
+    const isUrl = /^https?:\/\//i.test(sessionIdOrUrl);
     if (isUrl) {
-      return this.request<Record<string, unknown>>('POST', '/v2/interact', { url: scrapeIdOrUrl, ...options });
+      return this.request<Record<string, unknown>>('POST', '/api/v1/session', { url: sessionIdOrUrl, ...options });
     }
-    return this.request<Record<string, unknown>>('POST', `/v2/scrape/${scrapeIdOrUrl}/interact`, options);
+    return this.request<Record<string, unknown>>('POST', `/api/v1/session/${sessionIdOrUrl}`, options);
   }
 
-  async stopInteract(scrapeId: string) {
-    return this.request<Record<string, unknown>>('DELETE', `/v2/scrape/${scrapeId}/interact`);
+  async closeSession(sessionId: string) {
+    return this.request<Record<string, unknown>>('DELETE', `/api/v1/session/${sessionId}`);
+  }
+
+  async listProfiles() {
+    return this.request<Record<string, unknown>>('GET', '/api/v1/profiles');
+  }
+
+  async deleteProfile(name: string) {
+    return this.request<Record<string, unknown>>('DELETE', `/api/v1/profiles/${encodeURIComponent(name)}`);
   }
 
   async developerSearch(query: string, limit = 12) {
-    return this.request<Record<string, unknown>>('POST', '/v2/developer/search', { query, limit });
+    return this.request<Record<string, unknown>>('POST', '/api/v1/sources/developer', { query, limit });
   }
 
   async govSearch(query: string, limit = 10) {
-    return this.request<Record<string, unknown>>('POST', '/v2/gov/search', { query, limit });
+    return this.request<Record<string, unknown>>('POST', '/api/v1/sources/gov', { query, limit });
   }
 
-  async researchSearchPapers(query: string, limit = 10) {
-    return this.request<Record<string, unknown>>('POST', '/v2/research/search', { query, limit });
+  async searchPapers(query: string, limit = 10) {
+    return this.request<Record<string, unknown>>('POST', '/api/v1/sources/papers', { query, limit });
   }
 
-  async researchLookupProtein(query: string) {
-    return this.request<Record<string, unknown>>('POST', '/v2/research/protein', { query });
+  async lookupProtein(query: string) {
+    return this.request<Record<string, unknown>>('POST', '/api/v1/sources/protein', { query });
   }
 
   async createMonitor(options: Record<string, unknown>) {
-    return this.request<Record<string, unknown>>('POST', '/v2/monitors', options);
+    return this.request<Record<string, unknown>>('POST', '/api/v1/monitors', options);
   }
 
   async listMonitors() {
-    return this.request<Record<string, unknown>>('GET', '/v2/monitors');
+    return this.request<Record<string, unknown>>('GET', '/api/v1/monitors');
   }
 
   async runMonitor(id: string) {
-    return this.request<Record<string, unknown>>('POST', `/v2/monitors/${id}/run`);
+    return this.request<Record<string, unknown>>('POST', `/api/v1/monitors/${id}/run`);
   }
 
   async getUsage() {
-    return this.request<Record<string, unknown>>('GET', '/v2/team/credit-usage');
+    return this.request<Record<string, unknown>>('GET', '/api/v1/usage');
   }
 }
 
-/** Drop-in compatibility aliases for code migrating from Firecrawl SDK */
-export const Firecrawl = BrowserUsable;
-export const FirecrawlApp = BrowserUsable;
 export default BrowserUsable;

@@ -19,7 +19,7 @@ export function McpHubView() {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3002';
 
   useEffect(() => {
-    apiFetch<{ tools: ToolInfo[] }>('/v2/mcp-tools')
+    apiFetch<{ tools: ToolInfo[] }>('/api/v1/mcp-tools')
       .then((res) => setTools(res.tools))
       .catch(() => {});
   }, []);
@@ -48,26 +48,26 @@ export function McpHubView() {
       null,
       2
     ),
-    curl: `curl -X POST '${origin}/v2/scrape' \\
+    curl: `curl -X POST '${origin}/api/v1/scrape' \\
   -H 'Content-Type: application/json' \\
   -d '{
-    "url": "https://github.com/firecrawl/firecrawl",
+    "url": "https://example.com",
     "formats": ["markdown", "summary", "branding"]
   }'`,
-    python: `from browserusable import BrowserUsable  # or: from browserusable import Firecrawl
+    python: `from browserusable import BrowserUsable
 
 app = BrowserUsable(api_url="${origin}")
 
-doc = app.scrape("https://github.com/firecrawl/firecrawl", formats=["markdown"])
+doc = app.scrape("https://example.com", formats=["markdown"])
 print(doc["markdown"])
 
 results = app.search("model context protocol", limit=5)
 print(results)`,
-    js: `import { BrowserUsable } from '@browserusable/sdk'; // or alias: Firecrawl
+    js: `import { BrowserUsable } from '@browserusable/sdk';
 
 const app = new BrowserUsable({ apiUrl: '${origin}' });
 
-const doc = await app.scrape('https://github.com/firecrawl/firecrawl', {
+const doc = await app.scrape('https://example.com', {
   formats: ['markdown', 'summary', 'branding'],
 });
 console.log(doc.markdown);`,
@@ -86,9 +86,9 @@ console.log(doc.markdown);`,
         <div className="card-header">
           <div>
             <h2 className="card-title"><Plug size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Connect Any AI Client or SDK</h2>
-            <p className="card-desc">No API key required. Drop-in compatible with Firecrawl MCP Server &amp; Firecrawl v2 SDKs.</p>
+            <p className="card-desc">Independent, zero-API-key local workbench. Connect over MCP (34 <code>browserusable_*</code> tools), REST API (<code>/api/v1</code>), or JS/Python SDKs.</p>
           </div>
-          <a className="btn btn-sm" href="/v2/openapi.json" target="_blank" rel="noreferrer">OpenAPI 3.1 Spec</a>
+          <a className="btn btn-sm" href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI 3.1 Spec</a>
         </div>
 
         <div className="tabs">

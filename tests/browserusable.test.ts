@@ -20,7 +20,7 @@ import {
   hammingDistanceHex64,
 } from '../packages/core/dist/index.js';
 import { startApiServer } from '../packages/api/dist/index.js';
-import { BrowserUsable, Firecrawl } from '../sdk/js/dist/index.js';
+import { BrowserUsable } from '../sdk/js/dist/index.js';
 
 let fixtureServer: http.Server;
 let fixtureUrl = '';
@@ -179,7 +179,7 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
 
       if (pathname === '/data.csv') {
         res.writeHead(200, { 'Content-Type': 'text/csv' });
-        res.end('name,role,cost\nBrowserUsable,Engine,0\nFirecrawl,Cloud,16\n');
+        res.end('name,role,cost\nBrowserUsable,Engine,0\nHostedCloud,SaaS,16\n');
         return;
       }
 
@@ -432,7 +432,7 @@ describe('Core Engine', () => {
     expect(s1.forms?.length).toBe(1);
 
     const s2 = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       actions: [
         { type: 'fill', selector: '#q', text: 'mcp-tools' },
         { type: 'submit', selector: 'form' },
@@ -442,7 +442,7 @@ describe('Core Engine', () => {
     expect(s2.markdown).toContain('Query: mcp-tools');
     expect(s2.markdown).toContain('bu_sess=abc123');
 
-    expect(apiHandle.engine.stopInteract(s1.scrapeId)).toBe(true);
+    expect(apiHandle.engine.stopInteract(s1.sessionId)).toBe(true);
   });
 
   it('tracks monitor baseline, unchanged, and modified unified diffs', async () => {
@@ -476,32 +476,30 @@ describe('Core Engine', () => {
   });
 });
 
-describe('REST API & JS SDK (including Firecrawl drop-in alias)', () => {
+describe('REST API (/api/v1) & JS SDK', () => {
   it('serves health, OpenAPI, scrape, batch, crawl SSE, parse multipart, usage, and doctor', async () => {
     const health = await (await fetch(`${apiUrl}/health`)).json() as Record<string, unknown>;
     expect(health.status).toBe('ok');
-    expect(health.remainingCredits).toBe('unlimited');
+    expect(health.quotaMode).toBe('unlimited');
 
-    const openapi = await (await fetch(`${apiUrl}/v2/openapi.json`)).json() as Record<string, unknown>;
+    const openapi = await (await fetch(`${apiUrl}/api/v1/openapi.json`)).json() as Record<string, unknown>;
     expect(openapi.openapi).toBe('3.1.0');
 
-    // Drop-in Firecrawl alias works identically to BrowserUsable!
-    const fc = new Firecrawl({ apiUrl });
     const bu = new BrowserUsable({ apiUrl });
-    const doc = (await fc.scrape(`${fixtureUrl}/docs/pricing`, { formats: ['markdown'] })) as { markdown: string };
+    const doc = (await bu.scrape(`${fixtureUrl}/docs/pricing`, { formats: ['markdown'] })) as { markdown: string };
     expect(doc.markdown).toContain('100% free');
 
-    const batch = (await bu.batchScrape([`${fixtureUrl}/docs/getting-started`, `${fixtureUrl}/docs/pricing`])) as {
+    const batch = (await bu.batch([`${fixtureUrl}/docs/getting-started`, `${fixtureUrl}/docs/pricing`])) as {
       status: string;
       completed: number;
     };
     expect(batch.status).toBe('completed');
     expect(batch.completed).toBe(2);
 
-    // Multipart upload to /v2/parse
+    // Multipart upload to /api/v1/parse
     const form = new FormData();
     form.append('file', new File(['col1,col2\nalpha,beta\n'], 'sample.csv', { type: 'text/csv' }));
-    const parsedResp = await (await fetch(`${apiUrl}/v2/parse`, { method: 'POST', body: form })).json() as {
+    const parsedResp = await (await fetch(`${apiUrl}/api/v1/parse`, { method: 'POST', body: form })).json() as {
       success: boolean;
       format: string;
       markdown: string;
@@ -511,10 +509,10 @@ describe('REST API & JS SDK (including Firecrawl drop-in alias)', () => {
     expect(parsedResp.markdown).toContain('| alpha | beta |');
 
     // Usage telemetry
-    const usage = (await bu.getUsage()) as { totalRequests: number; costUsd: number; remainingCredits: string };
+    const usage = (await bu.getUsage()) as { totalRequests: number; costUsd: number; quotaMode: string };
     expect(usage.totalRequests).toBeGreaterThan(0);
     expect(usage.costUsd).toBe(0);
-    expect(usage.remainingCredits).toBe('unlimited');
+    expect(usage.quotaMode).toBe('unlimited');
 
     // Static traversal check returns 404/non-200
     const traversal = await fetch(`${apiUrl}/..%2F..%2Fetc%2Fpasswd`);
@@ -523,13 +521,13 @@ describe('REST API & JS SDK (including Firecrawl drop-in alias)', () => {
 
   it('streams crawl progress over SSE', async () => {
     const startResp = await (
-      await fetch(`${apiUrl}/v2/crawl`, {
+      await fetch(`${apiUrl}/api/v1/crawl`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: `${fixtureUrl}/docs/getting-started`, limit: 3 }),
       })
     ).json() as { id: string };
-    const sseResp = await fetch(`${apiUrl}/v2/crawl/${startResp.id}/stream`);
+    const sseResp = await fetch(`${apiUrl}/api/v1/crawl/${startResp.id}/stream`);
     expect(sseResp.headers.get('content-type')).toContain('text/event-stream');
     const body = await sseResp.text();
     expect(body).toContain('event: done');
@@ -545,30 +543,30 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
       const { tools } = await client.listTools();
       expect(tools.length).toBe(34);
       const names = tools.map((t) => t.name);
-      expect(names).toContain('firecrawl_scrape');
-      expect(names).toContain('firecrawl_batch_scrape');
-      expect(names).toContain('firecrawl_map');
-      expect(names).toContain('firecrawl_crawl');
-      expect(names).toContain('firecrawl_search');
-      expect(names).toContain('firecrawl_parse');
-      expect(names).toContain('firecrawl_interact');
-      expect(names).toContain('firecrawl_browser_state');
-      expect(names).toContain('firecrawl_agent');
-      expect(names).toContain('firecrawl_monitor_create');
-      expect(names).toContain('firecrawl_research_lookup_protein');
+      expect(names).toContain('browserusable_scrape');
+      expect(names).toContain('browserusable_batch');
+      expect(names).toContain('browserusable_map');
+      expect(names).toContain('browserusable_crawl');
+      expect(names).toContain('browserusable_search');
+      expect(names).toContain('browserusable_parse');
+      expect(names).toContain('browserusable_session');
+      expect(names).toContain('browserusable_state');
+      expect(names).toContain('browserusable_agent');
+      expect(names).toContain('browserusable_monitor_create');
+      expect(names).toContain('browserusable_protein_lookup');
 
-      const axResp = await client.callTool({ name: 'firecrawl_browser_state', arguments: { url: `${fixtureUrl}/form` } });
+      const axResp = await client.callTool({ name: 'browserusable_state', arguments: { url: `${fixtureUrl}/form` } });
       const axText = (axResp.content as Array<{ text: string }>)[0].text;
       expect(axText).toContain('[1]');
       expect(axText).toContain('See Pricing');
 
-      const scraped = await client.callTool({ name: 'firecrawl_scrape', arguments: { url: `${fixtureUrl}/docs/pricing` } });
+      const scraped = await client.callTool({ name: 'browserusable_scrape', arguments: { url: `${fixtureUrl}/docs/pricing` } });
       const text = (scraped.content as Array<{ text: string }>)[0].text;
       expect(text).toContain('100% free');
 
-      const usage = await client.callTool({ name: 'firecrawl_credit_usage', arguments: {} });
+      const usage = await client.callTool({ name: 'browserusable_usage', arguments: {} });
       const usageJson = JSON.parse((usage.content as Array<{ text: string }>)[0].text);
-      expect(usageJson.remainingCredits).toBe('unlimited');
+      expect(usageJson.quotaMode).toBe('unlimited');
       expect(usageJson.costUsd).toBe(0);
 
       const res = await client.readResource({ uri: 'browserusable://usage' });
@@ -597,7 +595,7 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
     try {
       const { tools } = await client.listTools();
       expect(tools.length).toBe(34);
-      const mapRes = await client.callTool({ name: 'firecrawl_map', arguments: { url: `${fixtureUrl}/docs/getting-started` } });
+      const mapRes = await client.callTool({ name: 'browserusable_map', arguments: { url: `${fixtureUrl}/docs/getting-started` } });
       const parsed = JSON.parse((mapRes.content as Array<{ text: string }>)[0].text);
       expect(parsed.success).toBe(true);
       expect(parsed.total).toBeGreaterThanOrEqual(2);
@@ -608,7 +606,7 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
   });
 });
 
-describe('Phase 2: browser-use Upgrades', () => {
+describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
   it('enforces allowedDomains / prohibitedDomains pattern grammar and secret scoping/redaction', () => {
     expect(matchesDomainPattern('https://www.example.com/docs', 'example.com')).toBe(true);
     expect(matchesDomainPattern('https://sub.example.com/docs', '*.example.com')).toBe(true);
@@ -619,7 +617,7 @@ describe('Phase 2: browser-use Upgrades', () => {
     expect(matchesDomainPattern('https://example.com/docs/intro', 'https://example.com/docs')).toBe(true);
     expect(matchesDomainPattern('https://example.com/blog', 'https://example.com/docs')).toBe(false);
 
-    expect(isUrlAllowedByPolicy('https://github.com/firecrawl', { allowedDomains: ['github.com'] })).toBe(true);
+    expect(isUrlAllowedByPolicy('https://github.com/schoolonline12341-source', { allowedDomains: ['github.com'] })).toBe(true);
     expect(isUrlAllowedByPolicy('https://evil.test/x', { allowedDomains: ['github.com'] })).toBe(false);
     expect(isUrlAllowedByPolicy('https://ads.example.com/x', { prohibitedDomains: ['ads.example.com'] })).toBe(false);
 
@@ -671,7 +669,7 @@ describe('Phase 2: browser-use Upgrades', () => {
 
     // Domain-scoped secret works on matching hostPort and is completely redacted everywhere!
     const s2 = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       secrets: { [hostPort]: { password: secret } },
       actions: [
         { type: 'fill', index: userEl!.index, text: 'ada' },
@@ -688,7 +686,7 @@ describe('Phase 2: browser-use Upgrades', () => {
 
     // Scoped secret refused on wrong domain
     const sRefused = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       secrets: { 'https://different.example.com': { password: secret } },
       actions: [{ type: 'fill_secret', index: 1, secretKey: 'password' }],
     });
@@ -696,7 +694,7 @@ describe('Phase 2: browser-use Upgrades', () => {
 
     // Multi-tab lifecycle: open tab-2, switch back to tab-1, close tab-2
     const sTab = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       tabAction: 'new',
       url: `${fixtureUrl}/docs/pricing`,
     });
@@ -706,28 +704,28 @@ describe('Phase 2: browser-use Upgrades', () => {
 
     // Domain policy rejects disallowed new tab navigation
     const sBlocked = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       actions: [{ type: 'navigate', url: 'https://blocked.example.org/' }],
     });
     expect(sBlocked.warnings?.some((w) => w.includes('domain policy'))).toBe(true);
 
     const sSwitched = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       tabAction: 'switch',
       tabId: 'tab-1',
     });
     expect(sSwitched.activeTabId).toBe('tab-1');
 
     const sClosed = await apiHandle.engine.interact({
-      scrapeId: s1.scrapeId,
+      sessionId: s1.sessionId,
       tabAction: 'close',
       tabId: 'tab-2',
     });
     expect(sClosed.tabs?.length).toBe(1);
-    expect(apiHandle.engine.stopInteract(s1.scrapeId)).toBe(true);
+    expect(apiHandle.engine.stopInteract(s1.sessionId)).toBe(true);
 
-    // Cookie profile survived session stop and is visible via REST /v2/profiles!
-    const profRes = await (await fetch(`${apiUrl}/v2/profiles`)).json() as {
+    // Cookie profile survived session stop and is visible via REST /api/v1/profiles!
+    const profRes = await (await fetch(`${apiUrl}/api/v1/profiles`)).json() as {
       profiles: Array<{ name: string; cookies: Record<string, string> }>;
     };
     const qa = profRes.profiles.find((p) => p.name === 'qa-bot');
@@ -736,19 +734,19 @@ describe('Phase 2: browser-use Upgrades', () => {
     // Reusing profile in a brand-new session carries cookies automatically
     const sReused = await apiHandle.engine.interact({ url: `${fixtureUrl}/form`, profile: 'qa-bot' });
     const sPost = await apiHandle.engine.interact({
-      scrapeId: sReused.scrapeId,
+      sessionId: sReused.sessionId,
       actions: [
         { type: 'fill', selector: '#q', text: 'cookies' },
         { type: 'submit', selector: 'form' },
       ],
     });
     expect(sPost.markdown).toContain('bu_profile_tok=persisted99');
-    apiHandle.engine.stopInteract(sReused.scrapeId);
-    expect((await fetch(`${apiUrl}/v2/profiles/qa-bot`, { method: 'DELETE' })).status).toBe(200);
+    apiHandle.engine.stopInteract(sReused.sessionId);
+    expect((await fetch(`${apiUrl}/api/v1/profiles/qa-bot`, { method: 'DELETE' })).status).toBe(200);
   });
 
   it('rejects oversized JSON bodies with 413', async () => {
-    const res = await fetch(`${apiUrl}/v2/scrape`, {
+    const res = await fetch(`${apiUrl}/api/v1/scrape`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -758,7 +756,7 @@ describe('Phase 2: browser-use Upgrades', () => {
     }).catch(() => null);
     // Node's undici refuses mismatched Content-Length locally; verify via raw http.request
     const statusCode = await new Promise<number>((resolve, reject) => {
-      const u = new URL(`${apiUrl}/v2/scrape`);
+      const u = new URL(`${apiUrl}/api/v1/scrape`);
       const req = http.request(
         {
           hostname: u.hostname,
@@ -786,7 +784,7 @@ describe('Phase 2: browser-use Upgrades', () => {
 
 describe('Live Allowlisted Public API Smoke Test', () => {
   it('queries GitHub + npm via developerSearch with zero API keys', async () => {
-    const res = await apiHandle.engine.developerSearch('firecrawl mcp', 6);
+    const res = await apiHandle.engine.developerSearch('model context protocol', 6);
     expect(res.success).toBe(true);
     expect(res.results.length).toBeGreaterThan(0);
     expect(res.providersUsed.length).toBeGreaterThan(0);

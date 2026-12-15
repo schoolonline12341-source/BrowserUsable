@@ -1,7 +1,7 @@
 {
   "name": "@browserusable/api",
   "version": "1.0.0",
-  "description": "Firecrawl v2-compatible REST API server, SSE stream, OpenAPI spec, embedded MCP HTTP/SSE endpoints, and Web Playground host.",
+  "description": "BrowserUsable REST API (/api/v1), SSE crawl stream, OpenAPI 3.1 spec, embedded MCP HTTP/SSE endpoints, and Web Playground host.",
   "license": "MIT",
   "type": "module",
   "exports": {

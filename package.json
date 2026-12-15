@@ -2,7 +2,7 @@
   "name": "browserusable",
   "version": "1.0.0",
   "private": true,
-  "description": "Free, local-first, zero-API-key recreation of Firecrawl and Firecrawl MCP Server — with REST API v2, MCP server (stdio/HTTP/SSE), CLI, JS/Python SDKs, and interactive Web Playground.",
+  "description": "Free, local-first, zero-API-key web scraping, search, extraction, monitoring, and multi-tab browser workbench — with BrowserUsable REST API (/api/v1), 34-tool MCP server (stdio/HTTP/SSE), CLI, JS/Python SDKs, and Web Playground.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -34,11 +34,12 @@
     "url": "https://github.com/schoolonline12341-source/BrowserUsable.git"
   },
   "keywords": [
-    "firecrawl",
+    "browserusable",
     "mcp",
     "web-scraper",
     "web-crawler",
     "markdown",
+    "cdp",
     "ai-agents",
     "model-context-protocol",
     "self-hosted",

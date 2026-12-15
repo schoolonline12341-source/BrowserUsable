@@ -264,14 +264,14 @@ export class InteractService {
   }
 
   async interact(req: InteractRequest): Promise<InteractResult> {
-    let scrapeId = req.scrapeId;
-    let session = scrapeId ? this.sessions.get(scrapeId) : undefined;
+    let sessionId = req.sessionId;
+    let session = sessionId ? this.sessions.get(sessionId) : undefined;
     const vault = req.secrets;
     const warnings: string[] = [];
 
-    if (!session && scrapeId) {
+    if (!session && sessionId) {
       // Restore persisted session state (including tabs & cookies) after restart
-      const saved = this.store.getSession(scrapeId);
+      const saved = this.store.getSession(sessionId);
       if (saved) {
         const tabs = new Map<string, LiveTab>();
         const savedTabs = saved.tabs && saved.tabs.length > 0
@@ -306,7 +306,7 @@ export class InteractService {
         } catch (err) {
           warnings.push(`Failed to reload restored tab: ${(err as Error).message}`);
         }
-        this.sessions.set(scrapeId, session);
+        this.sessions.set(sessionId, session);
       }
     }
 
@@ -314,15 +314,15 @@ export class InteractService {
       if (!req.url) {
         return {
           success: false,
-          scrapeId: scrapeId ?? '',
+          sessionId: sessionId ?? '',
           url: '',
           mode: 'virtual-dom',
           output: '',
           actionsExecuted: [],
-          error: 'Provide either "url" to start a new session or a valid "scrapeId" to continue one.',
+          error: 'Provide either "url" to start a new session or a valid "sessionId" to continue one.',
         };
       }
-      scrapeId = scrapeId ?? crypto.randomUUID();
+      sessionId = sessionId ?? crypto.randomUUID();
       const now = new Date().toISOString();
       let startUrl: string;
       try {
@@ -334,7 +334,7 @@ export class InteractService {
       } catch (err) {
         return {
           success: false,
-          scrapeId,
+          sessionId,
           url: req.url,
           mode: 'virtual-dom',
           output: '',
@@ -355,7 +355,7 @@ export class InteractService {
       };
       session = {
         state: {
-          scrapeId,
+          sessionId,
           url: startUrl,
           mode: 'virtual-dom',
           history: [],
@@ -378,7 +378,7 @@ export class InteractService {
       } catch (err) {
         return {
           success: false,
-          scrapeId,
+          sessionId,
           url: startUrl,
           mode: 'virtual-dom',
           output: '',
@@ -386,7 +386,7 @@ export class InteractService {
           error: (err as Error).message,
         };
       }
-      this.sessions.set(scrapeId, session);
+      this.sessions.set(sessionId, session);
     }
 
     // Update session-level domain policy if caller narrowed/updated it
@@ -406,7 +406,7 @@ export class InteractService {
       if (!targetUrl) {
         return {
           success: false,
-          scrapeId: session.state.scrapeId,
+          sessionId: session.state.sessionId,
           url: '',
           mode: 'virtual-dom',
           output: '',
@@ -681,7 +681,7 @@ export class InteractService {
 
     return {
       success: true,
-      scrapeId: session.state.scrapeId,
+      sessionId: session.state.sessionId,
       url: activeTab.url,
       title: activeTab.title ? redactSecrets(activeTab.title, vault) : undefined,
       mode: 'virtual-dom',
@@ -754,14 +754,14 @@ export class InteractService {
     }
   }
 
-  stop(scrapeId: string): boolean {
-    const existed = this.sessions.has(scrapeId) || Boolean(this.store.getSession(scrapeId));
-    this.sessions.delete(scrapeId);
-    this.store.deleteSession(scrapeId);
+  stop(sessionId: string): boolean {
+    const existed = this.sessions.has(sessionId) || Boolean(this.store.getSession(sessionId));
+    this.sessions.delete(sessionId);
+    this.store.deleteSession(sessionId);
     return existed;
   }
 
-  getState(scrapeId: string): InteractSessionState | null {
-    return this.sessions.get(scrapeId)?.state ?? this.store.getSession(scrapeId);
+  getState(sessionId: string): InteractSessionState | null {
+    return this.sessions.get(sessionId)?.state ?? this.store.getSession(sessionId);
   }
 }

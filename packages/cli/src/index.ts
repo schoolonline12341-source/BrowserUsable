@@ -11,7 +11,7 @@ const program = new Command();
 
 program
   .name('browserusable')
-  .description('Free, zero-API-key, local-first recreation of Firecrawl + Firecrawl MCP Server.')
+  .description('Independent, free, zero-API-key, local-first web scraping, search, extraction, monitoring, and multi-tab browser workbench.')
   .version(VERSION);
 
 async function makeEngine(opts: { allowPrivate?: boolean; noRobots?: boolean } = {}) {
@@ -249,7 +249,7 @@ program
 
 program
   .command('serve')
-  .description('Start the unified BrowserUsable REST API v2 + Web Playground + embedded MCP HTTP/SSE server.')
+  .description('Start the unified BrowserUsable REST API (/api/v1) + Web Playground + embedded MCP HTTP/SSE server.')
   .option('-p, --port <port>', 'Port', '3002')
   .option('-H, --host <host>', 'Host to bind', '0.0.0.0')
   .option('--profile <profile>', 'MCP profile: full|core|search', 'full')
@@ -265,8 +265,8 @@ program
     const doc = await engine.doctor();
     console.log(`\n  BrowserUsable v${VERSION} — Free & Local-First`);
     console.log(`  Web Playground : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/`);
-    console.log(`  REST API (v2)  : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/v2/scrape`);
-    console.log(`  OpenAPI Spec   : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/v2/openapi.json`);
+    console.log(`  REST API (v1)  : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/api/v1/scrape`);
+    console.log(`  OpenAPI Spec   : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/api/v1/openapi.json`);
     console.log(`  MCP HTTP       : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/mcp`);
     console.log(`  MCP SSE        : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/sse`);
     console.log(`  Storage        : ${doc.storage.backend} (${doc.storage.path})`);

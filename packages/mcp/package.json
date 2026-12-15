@@ -1,7 +1,7 @@
 {
   "name": "@browserusable/mcp",
   "version": "1.0.0",
-  "description": "Drop-in free local MCP server compatible with firecrawl-mcp-server (stdio, Streamable HTTP, SSE).",
+  "description": "Free local-first BrowserUsable MCP server with 34 tools (stdio, Streamable HTTP, SSE).",
   "license": "MIT",
   "type": "module",
   "bin": {

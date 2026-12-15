@@ -5,7 +5,7 @@ import path from 'node:path';
 
 /**
  * Zero-dependency raw Chrome DevTools Protocol (CDP) client built on Node 22's
- * native WebSocket — inspired by browser-use's direct-CDP architecture.
+ * native WebSocket for direct headless Chromium control.
  *
  * Works with any local Chrome/Chromium/Edge/Brave binary OR any remote CDP
  * endpoint (e.g. BROWSERUSABLE_CDP_URL=http://127.0.0.1:9222) without requiring

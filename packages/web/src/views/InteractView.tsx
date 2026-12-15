@@ -19,7 +19,7 @@ interface ActionTrace {
 
 interface InteractPayload {
   success: boolean;
-  scrapeId: string;
+  sessionId: string;
   url: string;
   title?: string;
   mode: string;
@@ -62,7 +62,7 @@ interface InteractPayload {
 }
 
 export function InteractView() {
-  const [url, setUrl] = useState('https://github.com/firecrawl/firecrawl');
+  const [url, setUrl] = useState('https://example.com');
   const [newTabUrl, setNewTabUrl] = useState('');
   const [prompt, setPrompt] = useState('');
   const [profile, setProfile] = useState('');
@@ -84,7 +84,7 @@ export function InteractView() {
     setLoading(true);
     setError('');
     try {
-      const endpoint = session?.scrapeId && !forceNew ? `/v2/scrape/${session.scrapeId}/interact` : '/v2/interact';
+      const endpoint = session?.scrapeId && !forceNew ? `/api/v1/session/${session.sessionId}` : '/api/v1/session';
       const res = await apiFetch<InteractPayload>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ ...policyPayload(), ...body }),
@@ -100,7 +100,7 @@ export function InteractView() {
 
   const stopSession = async () => {
     if (!session?.scrapeId) return;
-    await apiFetch(`/v2/scrape/${session.scrapeId}/interact`, { method: 'DELETE' });
+    await apiFetch(`/api/v1/session/${session.sessionId}`, { method: 'DELETE' });
     setSession(null);
   };
 
@@ -301,7 +301,7 @@ export function InteractView() {
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Indexed Elements ({session.interactiveElements?.length ?? 0})</h3>
-              <span className="badge badge-muted mono">{session.scrapeId.slice(0, 8)}</span>
+              <span className="badge badge-muted mono">{session.sessionId.slice(0, 8)}</span>
             </div>
             <div style={{ maxHeight: 480, overflowY: 'auto' }}>
               {(session.interactiveElements ?? []).slice(0, 50).map((el) => (

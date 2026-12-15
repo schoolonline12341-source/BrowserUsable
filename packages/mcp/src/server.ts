@@ -89,42 +89,42 @@ function formatScrapeText(res: Awaited<ReturnType<BrowserUsableEngine['scrape']>
 
 export function getToolCatalog(profile: McpProfile = 'full', includeFeedback = true): McpToolSummary[] {
   const all: McpToolSummary[] = [
-    { name: 'firecrawl_scrape', description: 'Scrape a single URL into clean Markdown, HTML, links, images, metadata, branding, summary, or structured JSON (free, local-first).', group: 'core', readOnly: true },
-    { name: 'firecrawl_batch_scrape', description: 'Scrape multiple URLs concurrently with error isolation and token-savings telemetry.', group: 'core', readOnly: true },
-    { name: 'firecrawl_map', description: 'Discover URLs across a website via robots.txt, sitemap.xml (including .gz), RSS/Atom feeds, and HTML links with search ranking.', group: 'core', readOnly: true },
-    { name: 'firecrawl_crawl', description: 'Crawl a website section with depth/path/limit bounds and SimHash near-duplicate skipping.', group: 'core', readOnly: true },
-    { name: 'firecrawl_check_crawl_status', description: 'Check status, progress, errors, and scraped pages of an async crawl job.', group: 'core', readOnly: true },
-    { name: 'firecrawl_cancel_crawl', description: 'Cancel an active crawl job.', group: 'core', readOnly: false },
-    { name: 'firecrawl_parse', description: 'Parse PDF, DOCX, CSV/TSV, JSON, XML/RSS/Atom, HTML, Markdown, or text from a URL, base64 upload, or local file.', group: 'core', readOnly: true },
-    { name: 'firecrawl_extract', description: 'Extract structured JSON matching a schema from one or more URLs (free heuristic engine, auto-upgrades to Ollama/OpenAI/Anthropic if configured).', group: 'core', readOnly: true },
-    { name: 'firecrawl_search', description: 'Search the web using free multi-provider fusion (DuckDuckGo, Wikipedia, HN Algolia, GitHub, plus optional SearXNG/Brave/Serper/Tavily) with optional full-page scrape.', group: 'search', readOnly: true },
-    { name: 'firecrawl_developer_search', description: 'Search GitHub repositories, issues/PRs, npm packages, Stack Overflow, and Hacker News with zero API keys.', group: 'search', readOnly: true },
-    { name: 'firecrawl_gov_search', description: 'Search official US Federal Register regulatory documents and rules with zero API keys.', group: 'search', readOnly: true },
-    { name: 'firecrawl_research_search_papers', description: 'Search open scientific literature across OpenAlex and arXiv (abstracts, DOIs, citations, open-access PDFs).', group: 'research', readOnly: true },
-    { name: 'firecrawl_research_inspect_paper', description: 'Inspect metadata and abstract for a paper by DOI, OpenAlex ID (W...), arXiv ID, or title.', group: 'research', readOnly: true },
-    { name: 'firecrawl_research_read_paper', description: 'Read a scientific paper as Markdown (extracts open-access PDF text when available, falls back to abstract).', group: 'research', readOnly: true },
-    { name: 'firecrawl_research_related_papers', description: 'Find related research papers given a DOI, arXiv ID, OpenAlex ID, or title.', group: 'research', readOnly: true },
-    { name: 'firecrawl_research_lookup_protein', description: 'Look up a protein in UniProtKB: curated function, subcellular location, GO terms, evidence codes, and PubMed references.', group: 'research', readOnly: true },
-    { name: 'firecrawl_interact', description: 'Start or continue a multi-tab interactive session (indexed [N] click/fill/submit, domain-scoped secrets with redaction, persistent cookie profiles, stateDiff) via Virtual DOM or raw CDP/Playwright.', group: 'interact', readOnly: false },
-    { name: 'firecrawl_browser_state', description: 'Return the ultra-compact numbered accessibility/interactive element state (AX tree) of a URL or active session for token-efficient agent navigation.', group: 'interact', readOnly: true },
-    { name: 'firecrawl_interact_stop', description: 'Stop and clean up an interactive session by scrapeId.', group: 'interact', readOnly: false },
-    { name: 'firecrawl_agent', description: 'Run an autonomous multi-step research agent across web sources and return cited findings or structured JSON.', group: 'agent', readOnly: true },
-    { name: 'firecrawl_agent_status', description: 'Check status, step trace, and results of an agent job.', group: 'agent', readOnly: true },
-    { name: 'firecrawl_monitor_create', description: 'Create a recurring page-change monitor with unified diff tracking and optional webhook alerts.', group: 'monitor', readOnly: false },
-    { name: 'firecrawl_monitor_list', description: 'List all configured page-change monitors.', group: 'monitor', readOnly: true },
-    { name: 'firecrawl_monitor_get', description: 'Get details of a specific page-change monitor.', group: 'monitor', readOnly: true },
-    { name: 'firecrawl_monitor_update', description: 'Update a monitor schedule, URL, selector, enabled state, or webhook.', group: 'monitor', readOnly: false },
-    { name: 'firecrawl_monitor_delete', description: 'Delete a monitor and all of its stored checks.', group: 'monitor', readOnly: false },
-    { name: 'firecrawl_monitor_run', description: 'Run an immediate check on a monitor and compute unified diff against the previous snapshot.', group: 'monitor', readOnly: false },
-    { name: 'firecrawl_monitor_checks', description: 'List historical checks for a monitor.', group: 'monitor', readOnly: true },
-    { name: 'firecrawl_monitor_check', description: 'Retrieve a single monitor check including its unified diff.', group: 'monitor', readOnly: true },
-    { name: 'firecrawl_credit_usage', description: 'View local usage stats, cache hit rate, tokens saved, and $0 unlimited free credit telemetry.', group: 'meta', readOnly: true },
-    { name: 'firecrawl_save_skill', description: 'Save a reusable scraping/extraction workflow skill locally.', group: 'meta', readOnly: false },
-    { name: 'firecrawl_list_skills', description: 'List all locally saved workflow skills.', group: 'meta', readOnly: true },
+    { name: 'browserusable_scrape', description: 'Scrape a single URL into clean Markdown, HTML, links, images, metadata, branding, summary, or structured JSON (free, local-first).', group: 'core', readOnly: true },
+    { name: 'browserusable_batch', description: 'Scrape multiple URLs concurrently with error isolation and token-savings telemetry.', group: 'core', readOnly: true },
+    { name: 'browserusable_map', description: 'Discover URLs across a website via robots.txt, sitemap.xml (including .gz), RSS/Atom feeds, and HTML links with search ranking.', group: 'core', readOnly: true },
+    { name: 'browserusable_crawl', description: 'Crawl a website section with depth/path/limit bounds and SimHash near-duplicate skipping.', group: 'core', readOnly: true },
+    { name: 'browserusable_crawl_status', description: 'Check status, progress, errors, and scraped pages of an async crawl job.', group: 'core', readOnly: true },
+    { name: 'browserusable_crawl_cancel', description: 'Cancel an active crawl job.', group: 'core', readOnly: false },
+    { name: 'browserusable_parse', description: 'Parse PDF, DOCX, CSV/TSV, JSON, XML/RSS/Atom, HTML, Markdown, or text from a URL, base64 upload, or local file.', group: 'core', readOnly: true },
+    { name: 'browserusable_extract', description: 'Extract structured JSON matching a schema from one or more URLs (free heuristic engine, auto-upgrades to Ollama/OpenAI/Anthropic if configured).', group: 'core', readOnly: true },
+    { name: 'browserusable_search', description: 'Search the web using free multi-provider fusion (DuckDuckGo, Wikipedia, HN Algolia, GitHub, plus optional SearXNG/Brave/Serper/Tavily) with optional full-page scrape.', group: 'search', readOnly: true },
+    { name: 'browserusable_dev_search', description: 'Search GitHub repositories, issues/PRs, npm packages, Stack Overflow, and Hacker News with zero API keys.', group: 'search', readOnly: true },
+    { name: 'browserusable_gov_search', description: 'Search official US Federal Register regulatory documents and rules with zero API keys.', group: 'search', readOnly: true },
+    { name: 'browserusable_papers_search', description: 'Search open scientific literature across OpenAlex and arXiv (abstracts, DOIs, citations, open-access PDFs).', group: 'research', readOnly: true },
+    { name: 'browserusable_paper_inspect', description: 'Inspect metadata and abstract for a paper by DOI, OpenAlex ID (W...), arXiv ID, or title.', group: 'research', readOnly: true },
+    { name: 'browserusable_paper_read', description: 'Read a scientific paper as Markdown (extracts open-access PDF text when available, falls back to abstract).', group: 'research', readOnly: true },
+    { name: 'browserusable_paper_related', description: 'Find related research papers given a DOI, arXiv ID, OpenAlex ID, or title.', group: 'research', readOnly: true },
+    { name: 'browserusable_protein_lookup', description: 'Look up a protein in UniProtKB: curated function, subcellular location, GO terms, evidence codes, and PubMed references.', group: 'research', readOnly: true },
+    { name: 'browserusable_session', description: 'Start or continue a multi-tab interactive session (indexed [N] click/fill/submit, domain-scoped secrets with redaction, persistent cookie profiles, stateDiff) via Virtual DOM or raw CDP/Playwright.', group: 'interact', readOnly: false },
+    { name: 'browserusable_state', description: 'Return the ultra-compact numbered accessibility/interactive element state (AX tree) of a URL or active session for token-efficient agent navigation.', group: 'interact', readOnly: true },
+    { name: 'browserusable_session_close', description: 'Stop and clean up an interactive session by sessionId.', group: 'interact', readOnly: false },
+    { name: 'browserusable_agent', description: 'Run an autonomous multi-step research agent across web sources and return cited findings or structured JSON.', group: 'agent', readOnly: true },
+    { name: 'browserusable_agent_status', description: 'Check status, step trace, and results of an agent job.', group: 'agent', readOnly: true },
+    { name: 'browserusable_monitor_create', description: 'Create a recurring page-change monitor with unified diff tracking and optional webhook alerts.', group: 'monitor', readOnly: false },
+    { name: 'browserusable_monitor_list', description: 'List all configured page-change monitors.', group: 'monitor', readOnly: true },
+    { name: 'browserusable_monitor_get', description: 'Get details of a specific page-change monitor.', group: 'monitor', readOnly: true },
+    { name: 'browserusable_monitor_update', description: 'Update a monitor schedule, URL, selector, enabled state, or webhook.', group: 'monitor', readOnly: false },
+    { name: 'browserusable_monitor_delete', description: 'Delete a monitor and all of its stored checks.', group: 'monitor', readOnly: false },
+    { name: 'browserusable_monitor_run', description: 'Run an immediate check on a monitor and compute unified diff against the previous snapshot.', group: 'monitor', readOnly: false },
+    { name: 'browserusable_monitor_checks', description: 'List historical checks for a monitor.', group: 'monitor', readOnly: true },
+    { name: 'browserusable_monitor_check', description: 'Retrieve a single monitor check including its unified diff.', group: 'monitor', readOnly: true },
+    { name: 'browserusable_usage', description: 'View local usage stats, cache hit rate, tokens saved, and $0 unlimited local usage telemetry.', group: 'meta', readOnly: true },
+    { name: 'browserusable_skill_save', description: 'Save a reusable scraping/extraction workflow skill locally.', group: 'meta', readOnly: false },
+    { name: 'browserusable_skill_list', description: 'List all locally saved workflow skills.', group: 'meta', readOnly: true },
     ...(includeFeedback
       ? [
-          { name: 'firecrawl_search_feedback', description: 'Record local feedback on search result quality for diagnostics.', group: 'meta' as const, readOnly: false },
-          { name: 'firecrawl_feedback', description: 'Record general local tool feedback for diagnostics.', group: 'meta' as const, readOnly: false },
+          { name: 'browserusable_search_feedback', description: 'Record local feedback on search result quality for diagnostics.', group: 'meta' as const, readOnly: false },
+          { name: 'browserusable_feedback', description: 'Record general local tool feedback for diagnostics.', group: 'meta' as const, readOnly: false },
         ]
       : []),
   ];
@@ -154,14 +154,14 @@ export function createBrowserUsableMcpServer(
     },
     {
       instructions:
-        'BrowserUsable MCP Server: 100% free, zero-API-key, local-first drop-in alternative to Firecrawl & firecrawl-mcp-server. All tools run locally against open APIs with unlimited credits. Use firecrawl_scrape for known URLs, firecrawl_map to discover URLs, firecrawl_crawl for multi-page extraction, firecrawl_search/developer_search/gov_search/research_* for discovery, firecrawl_parse for PDFs/DOCX/CSV/feeds, firecrawl_interact for stateful clicks/forms, firecrawl_agent for multi-source research, and firecrawl_monitor_* for recurring diff alerts.',
+        'BrowserUsable MCP Server: 100% free, independent, zero-API-key, local-first web workbench. All tools run locally against open APIs with unlimited local usage. Use browserusable_scrape for known URLs, browserusable_map to discover URLs, browserusable_crawl for multi-page extraction, browserusable_search / browserusable_dev_search / browserusable_gov_search / browserusable_papers_search for discovery, browserusable_parse for PDFs/DOCX/CSV/feeds, browserusable_session & browserusable_state for stateful multi-tab actions, browserusable_agent for multi-source research, and browserusable_monitor_* for recurring diff alerts.',
     }
   );
 
   // ---------------- CORE TOOLS ----------------
-  if (has('firecrawl_scrape')) {
+  if (has('browserusable_scrape')) {
     server.registerTool(
-      'firecrawl_scrape',
+      'browserusable_scrape',
       {
         title: 'Scrape URL',
         description:
@@ -197,9 +197,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_batch_scrape')) {
+  if (has('browserusable_batch')) {
     server.registerTool(
-      'firecrawl_batch_scrape',
+      'browserusable_batch',
       {
         title: 'Batch Scrape URLs',
         description: 'Scrape multiple known URLs concurrently in a single call with per-URL error isolation.',
@@ -227,9 +227,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_map')) {
+  if (has('browserusable_map')) {
     server.registerTool(
-      'firecrawl_map',
+      'browserusable_map',
       {
         title: 'Map Site URLs',
         description:
@@ -255,9 +255,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_crawl')) {
+  if (has('browserusable_crawl')) {
     server.registerTool(
-      'firecrawl_crawl',
+      'browserusable_crawl',
       {
         title: 'Crawl Website',
         description:
@@ -307,9 +307,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_check_crawl_status')) {
+  if (has('browserusable_crawl_status')) {
     server.registerTool(
-      'firecrawl_check_crawl_status',
+      'browserusable_crawl_status',
       {
         title: 'Check Crawl Status',
         description: 'Get progress, errors, and collected pages for a crawl job by ID.',
@@ -324,9 +324,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_cancel_crawl')) {
+  if (has('browserusable_crawl_cancel')) {
     server.registerTool(
-      'firecrawl_cancel_crawl',
+      'browserusable_crawl_cancel',
       {
         title: 'Cancel Crawl',
         description: 'Cancel an active crawl job by ID.',
@@ -340,9 +340,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_parse')) {
+  if (has('browserusable_parse')) {
     server.registerTool(
-      'firecrawl_parse',
+      'browserusable_parse',
       {
         title: 'Parse Document',
         description: 'Parse PDF, DOCX, CSV, TSV, JSON, XML, RSS, Atom, HTML, Markdown, or plain text from a URL, base64 payload, or local file path.',
@@ -363,9 +363,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_extract')) {
+  if (has('browserusable_extract')) {
     server.registerTool(
-      'firecrawl_extract',
+      'browserusable_extract',
       {
         title: 'Extract Structured Data',
         description: 'Extract structured JSON matching a schema from one or more URLs. Uses free local heuristics (JSON-LD/tables/meta/labels) and auto-upgrades to Ollama/OpenAI/Anthropic when configured.',
@@ -385,9 +385,9 @@ export function createBrowserUsableMcpServer(
   }
 
   // ---------------- SEARCH TOOLS ----------------
-  if (has('firecrawl_search')) {
+  if (has('browserusable_search')) {
     server.registerTool(
-      'firecrawl_search',
+      'browserusable_search',
       {
         title: 'Search Web',
         description: 'Search the web using free multi-provider fusion (DuckDuckGo, Wikipedia, HN Algolia, GitHub, plus optional SearXNG/Brave/Serper/Tavily). Optionally scrape full Markdown for results.',
@@ -423,9 +423,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_developer_search')) {
+  if (has('browserusable_dev_search')) {
     server.registerTool(
-      'firecrawl_developer_search',
+      'browserusable_dev_search',
       {
         title: 'Developer Search',
         description: 'Search GitHub repositories, issues/PRs, npm packages, Stack Overflow, and Hacker News (free, no API key).',
@@ -439,9 +439,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_gov_search')) {
+  if (has('browserusable_gov_search')) {
     server.registerTool(
-      'firecrawl_gov_search',
+      'browserusable_gov_search',
       {
         title: 'Government Index Search',
         description: 'Search official US Federal Register rules, notices, and regulatory documents (free, no API key).',
@@ -456,9 +456,9 @@ export function createBrowserUsableMcpServer(
   }
 
   // ---------------- RESEARCH TOOLS ----------------
-  if (has('firecrawl_research_search_papers')) {
+  if (has('browserusable_papers_search')) {
     server.registerTool(
-      'firecrawl_research_search_papers',
+      'browserusable_papers_search',
       {
         title: 'Search Research Papers',
         description: 'Search scientific papers across OpenAlex and arXiv (free, no API key).',
@@ -472,9 +472,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_research_inspect_paper')) {
+  if (has('browserusable_paper_inspect')) {
     server.registerTool(
-      'firecrawl_research_inspect_paper',
+      'browserusable_paper_inspect',
       {
         title: 'Inspect Paper',
         description: 'Inspect metadata, authors, abstract, venue, citations, and open-access PDF URL for a paper by DOI, arXiv ID, OpenAlex ID, or title.',
@@ -488,9 +488,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_research_read_paper')) {
+  if (has('browserusable_paper_read')) {
     server.registerTool(
-      'firecrawl_research_read_paper',
+      'browserusable_paper_read',
       {
         title: 'Read Paper',
         description: 'Read a scientific paper as Markdown (parses open-access PDF when available, otherwise formats metadata + abstract).',
@@ -504,9 +504,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_research_related_papers')) {
+  if (has('browserusable_paper_related')) {
     server.registerTool(
-      'firecrawl_research_related_papers',
+      'browserusable_paper_related',
       {
         title: 'Find Related Papers',
         description: 'Discover related scientific papers based on an existing paper identifier.',
@@ -523,9 +523,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_research_lookup_protein')) {
+  if (has('browserusable_protein_lookup')) {
     server.registerTool(
-      'firecrawl_research_lookup_protein',
+      'browserusable_protein_lookup',
       {
         title: 'Lookup Protein (UniProtKB)',
         description: 'Look up a protein in UniProtKB for curated function, subcellular location, GO terms, evidence codes, and literature references.',
@@ -540,16 +540,16 @@ export function createBrowserUsableMcpServer(
   }
 
   // ---------------- INTERACT TOOLS ----------------
-  if (has('firecrawl_interact')) {
+  if (has('browserusable_session')) {
     server.registerTool(
-      'firecrawl_interact',
+      'browserusable_session',
       {
         title: 'Interact with Page',
         description:
-          'Start or continue a stateful multi-tab interactive session on a web page. Supports indexed [N] click/fill/submit actions (like browser-use), domain allow/prohibit guardrails, domain-scoped secrets with automatic <secret:name> redaction, named persistent cookie profiles, stateDiff summaries, and replayable actionLog.',
+          'Start or continue a stateful multi-tab interactive session on a web page. Supports indexed [N] click/fill/submit actions, domain allow/prohibit guardrails, domain-scoped secrets with automatic <secret:name> redaction, named persistent cookie profiles, stateDiff summaries, and replayable actionLog.',
         inputSchema: {
           url: z.string().optional().describe('URL to start a new interactive session or open in a new tab.'),
-          scrapeId: z.string().optional().describe('Existing session ID to continue.'),
+          sessionId: z.string().optional().describe('Existing session ID to continue.'),
           prompt: z.string().optional().describe('Natural-language action (e.g. "click 3", "fill 2 with hello", "search for TypeScript", "go back").'),
           actions: z.array(SCRAPE_ACTION).optional().describe('Structured actions to execute in order (prefer numeric `index` from axState).'),
           profile: z.string().optional().describe('Named persistent cookie profile to load/save across runs.'),
@@ -570,25 +570,25 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_browser_state')) {
+  if (has('browserusable_state')) {
     server.registerTool(
-      'firecrawl_browser_state',
+      'browserusable_state',
       {
         title: 'Get Compact Indexed AX State',
         description:
           'Fetch a token-efficient numbered accessibility/interactive element list ([1] link, [2] textbox, [3] button) for a URL or active session.',
         inputSchema: {
           url: z.string().optional().describe('URL to inspect (if starting a fresh read).'),
-          scrapeId: z.string().optional().describe('Active session ID to inspect.'),
+          sessionId: z.string().optional().describe('Active session ID to inspect.'),
           allowedDomains: z.array(z.string()).optional(),
           prohibitedDomains: z.array(z.string()).optional(),
         },
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
       async (args) => {
-        if (args.scrapeId) {
+        if (args.sessionId) {
           const res = await engine.interact({
-            scrapeId: args.scrapeId,
+            sessionId: args.sessionId,
             stateFormat: 'ax',
             allowedDomains: args.allowedDomains,
             prohibitedDomains: args.prohibitedDomains,
@@ -597,7 +597,7 @@ export function createBrowserUsableMcpServer(
           return { content: [{ type: 'text' as const, text: res.axState ?? res.output }] };
         }
         if (!args.url) {
-          return formatJsonResult({ success: false, error: 'Provide either "url" or "scrapeId".' }, true);
+          return formatJsonResult({ success: false, error: 'Provide either "url" or "sessionId".' }, true);
         }
         const scraped = await engine.scrape({
           url: args.url,
@@ -611,23 +611,23 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_interact_stop')) {
+  if (has('browserusable_session_close')) {
     server.registerTool(
-      'firecrawl_interact_stop',
+      'browserusable_session_close',
       {
         title: 'Stop Interact Session',
-        description: 'Terminate and remove an interactive session by scrapeId.',
-        inputSchema: { scrapeId: z.string().min(1) },
+        description: 'Terminate and remove an interactive session by sessionId.',
+        inputSchema: { sessionId: z.string().min(1) },
         annotations: { readOnlyHint: false, destructiveHint: true },
       },
-      async ({ scrapeId }) => formatJsonResult({ success: engine.stopInteract(scrapeId), scrapeId })
+      async ({ sessionId }) => formatJsonResult({ success: engine.stopInteract(sessionId), sessionId })
     );
   }
 
   // ---------------- AGENT TOOLS ----------------
-  if (has('firecrawl_agent')) {
+  if (has('browserusable_agent')) {
     server.registerTool(
-      'firecrawl_agent',
+      'browserusable_agent',
       {
         title: 'Run Research Agent',
         description: 'Autonomous multi-step web research agent. Plans queries, searches free providers, scrapes top pages, and returns cited findings + optional structured JSON.',
@@ -651,9 +651,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_agent_status')) {
+  if (has('browserusable_agent_status')) {
     server.registerTool(
-      'firecrawl_agent_status',
+      'browserusable_agent_status',
       {
         title: 'Check Agent Status',
         description: 'Check progress, step trace, and results of an agent job.',
@@ -668,9 +668,9 @@ export function createBrowserUsableMcpServer(
   }
 
   // ---------------- MONITOR TOOLS ----------------
-  if (has('firecrawl_monitor_create')) {
+  if (has('browserusable_monitor_create')) {
     server.registerTool(
-      'firecrawl_monitor_create',
+      'browserusable_monitor_create',
       {
         title: 'Create Monitor',
         description: 'Create a recurring page-change monitor with unified diff history and optional webhook alerts.',
@@ -689,9 +689,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_list')) {
+  if (has('browserusable_monitor_list')) {
     server.registerTool(
-      'firecrawl_monitor_list',
+      'browserusable_monitor_list',
       {
         title: 'List Monitors',
         description: 'List all configured page-change monitors.',
@@ -702,9 +702,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_get')) {
+  if (has('browserusable_monitor_get')) {
     server.registerTool(
-      'firecrawl_monitor_get',
+      'browserusable_monitor_get',
       {
         title: 'Get Monitor',
         description: 'Get details of one monitor by ID.',
@@ -718,9 +718,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_update')) {
+  if (has('browserusable_monitor_update')) {
     server.registerTool(
-      'firecrawl_monitor_update',
+      'browserusable_monitor_update',
       {
         title: 'Update Monitor',
         description: 'Update a monitor configuration.',
@@ -744,9 +744,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_delete')) {
+  if (has('browserusable_monitor_delete')) {
     server.registerTool(
-      'firecrawl_monitor_delete',
+      'browserusable_monitor_delete',
       {
         title: 'Delete Monitor',
         description: 'Delete a monitor and all stored check snapshots.',
@@ -757,9 +757,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_run')) {
+  if (has('browserusable_monitor_run')) {
     server.registerTool(
-      'firecrawl_monitor_run',
+      'browserusable_monitor_run',
       {
         title: 'Run Monitor Check Now',
         description: 'Fetch the monitored URL immediately and compute unified diff vs previous snapshot.',
@@ -776,9 +776,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_checks')) {
+  if (has('browserusable_monitor_checks')) {
     server.registerTool(
-      'firecrawl_monitor_checks',
+      'browserusable_monitor_checks',
       {
         title: 'List Monitor Checks',
         description: 'List historical checks for a monitor.',
@@ -789,9 +789,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_monitor_check')) {
+  if (has('browserusable_monitor_check')) {
     server.registerTool(
-      'firecrawl_monitor_check',
+      'browserusable_monitor_check',
       {
         title: 'Get Monitor Check',
         description: 'Get a single monitor check record including its unified diff.',
@@ -806,12 +806,12 @@ export function createBrowserUsableMcpServer(
   }
 
   // ---------------- META / USAGE / SKILLS / FEEDBACK ----------------
-  if (has('firecrawl_credit_usage')) {
+  if (has('browserusable_usage')) {
     server.registerTool(
-      'firecrawl_credit_usage',
+      'browserusable_usage',
       {
         title: 'Usage & Token Savings',
-        description: 'Get local usage telemetry: unlimited free credits ($0 spent), cache hit rate, estimated LLM tokens saved, and estimated cloud cost saved.',
+        description: 'Get local usage telemetry: unlimited local usage ($0 spent), cache hit rate, estimated LLM tokens saved, and estimated cloud cost saved.',
         inputSchema: { days: z.number().int().min(1).max(365).optional() },
         annotations: { readOnlyHint: true },
       },
@@ -819,9 +819,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_save_skill')) {
+  if (has('browserusable_skill_save')) {
     server.registerTool(
-      'firecrawl_save_skill',
+      'browserusable_skill_save',
       {
         title: 'Save Reusable Skill',
         description: 'Persist a reusable scraping/research workflow skill locally.',
@@ -838,9 +838,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_list_skills')) {
+  if (has('browserusable_skill_list')) {
     server.registerTool(
-      'firecrawl_list_skills',
+      'browserusable_skill_list',
       {
         title: 'List Saved Skills',
         description: 'List all reusable skills saved locally.',
@@ -851,9 +851,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_search_feedback')) {
+  if (has('browserusable_search_feedback')) {
     server.registerTool(
-      'firecrawl_search_feedback',
+      'browserusable_search_feedback',
       {
         title: 'Search Feedback',
         description: 'Log local feedback on search quality for diagnostics.',
@@ -868,9 +868,9 @@ export function createBrowserUsableMcpServer(
     );
   }
 
-  if (has('firecrawl_feedback')) {
+  if (has('browserusable_feedback')) {
     server.registerTool(
-      'firecrawl_feedback',
+      'browserusable_feedback',
       {
         title: 'General Feedback',
         description: 'Log local diagnostic feedback.',
@@ -927,7 +927,7 @@ export function createBrowserUsableMcpServer(
           role: 'user',
           content: {
             type: 'text',
-            text: `Research "${topic}" using firecrawl_search, firecrawl_research_search_papers (if technical/scientific), and firecrawl_scrape on the top 3 authoritative sources. Synthesize a concise brief with inline URL citations.`,
+            text: `Research "${topic}" using browserusable_search, browserusable_papers_search (if technical/scientific), and browserusable_scrape on the top 3 authoritative sources. Synthesize a concise brief with inline URL citations.`,
           },
         },
       ],
@@ -947,7 +947,7 @@ export function createBrowserUsableMcpServer(
           role: 'user',
           content: {
             type: 'text',
-            text: `Use firecrawl_map on ${url} to discover site structure, then firecrawl_scrape the homepage with formats ["markdown", "branding", "metadata", "links"]. Report architecture, brand colors/fonts, key sections, and potential SEO/content improvements.`,
+            text: `Use browserusable_map on ${url} to discover site structure, then browserusable_scrape the homepage with formats ["markdown", "branding", "metadata", "links"]. Report architecture, brand colors/fonts, key sections, and potential SEO/content improvements.`,
           },
         },
       ],

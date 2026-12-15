@@ -230,17 +230,17 @@ export class BrowserUsableEngine {
     return this.agentService.getJob(id);
   }
 
-  // ---- Interact & Persistent Profiles ----
+  // ---- Sessions & Persistent Profiles ----
   interact(req: InteractRequest): Promise<InteractResult> {
     return this.interactor.interact(req);
   }
 
-  stopInteract(scrapeId: string): boolean {
-    return this.interactor.stop(scrapeId);
+  stopInteract(sessionId: string): boolean {
+    return this.interactor.stop(sessionId);
   }
 
-  getInteractState(scrapeId: string) {
-    return this.interactor.getState(scrapeId);
+  getInteractState(sessionId: string) {
+    return this.interactor.getState(sessionId);
   }
 
   listProfiles(): BrowserProfile[] {
