@@ -577,7 +577,7 @@ export function convertHtmlToDocument(
     }
   });
 
-  let selectedHtml = '';
+  let selectedHtml: string;
   if (onlyMainContent && (!options.includeTags || options.includeTags.length === 0)) {
     // Strategy 1: Readability on linkedom DOM
     let readabilityHtml = '';

@@ -84,7 +84,7 @@ export function InteractView() {
     setLoading(true);
     setError('');
     try {
-      const endpoint = session?.scrapeId && !forceNew ? `/api/v1/session/${session.sessionId}` : '/api/v1/session';
+      const endpoint = session?.sessionId && !forceNew ? `/api/v1/session/${session.sessionId}` : '/api/v1/session';
       const res = await apiFetch<InteractPayload>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ ...policyPayload(), ...body }),
@@ -99,7 +99,7 @@ export function InteractView() {
   };
 
   const stopSession = async () => {
-    if (!session?.scrapeId) return;
+    if (!session?.sessionId) return;
     await apiFetch(`/api/v1/session/${session.sessionId}`, { method: 'DELETE' });
     setSession(null);
   };

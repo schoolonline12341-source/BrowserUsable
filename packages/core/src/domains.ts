@@ -41,10 +41,16 @@ export function matchesDomainPattern(urlStr: string, rawPattern: string, mode: '
   const hostPort = u.port ? `${host}:${u.port}` : host;
   const fullNoHash = `${u.protocol}//${hostPort}${u.pathname}${u.search}`.toLowerCase();
 
-  // Scheme-qualified pattern (e.g. "https://example.com/docs" or "https://*.example.com/*")
+  // Scheme-qualified pattern (e.g. "https://example.com/docs", "https://*.example.com", or "https://*.example.com/*")
   if (pattern.includes('://')) {
     if (pattern.includes('*')) {
-      return globToRegex(pattern).test(fullNoHash) || globToRegex(pattern).test(`${u.protocol}//${host}${u.pathname}`.toLowerCase());
+      const schemeIdx = pattern.indexOf('://');
+      const afterScheme = pattern.slice(schemeIdx + 3);
+      const hasPath = afterScheme.includes('/');
+      const candidate = hasPath ? fullNoHash : `${u.protocol}//${hostPort}`;
+      const candidateNoPort = hasPath ? `${u.protocol}//${host}${u.pathname}`.toLowerCase() : `${u.protocol}//${host}`;
+      const re = globToRegex(pattern);
+      return re.test(candidate) || re.test(candidateNoPort);
     }
     try {
       const pUrl = new URL(pattern);

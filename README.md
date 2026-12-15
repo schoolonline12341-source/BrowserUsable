@@ -26,7 +26,7 @@ No required API keys. No credit limits. No Redis, Postgres, or Docker required.
 
 ## Quick Start
 
-Requires **Node.js >= 22** (no Python/Docker needed to run the server).
+Requires **Node.js >= 20** (Node 22+ automatically enables built-in `node:sqlite` and native `WebSocket` for raw CDP; Node 20 uses the JSON storage fallback). No Python or Docker required to run the server.
 
 ```bash
 npm install

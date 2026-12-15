@@ -22,7 +22,7 @@ export class BatchScrapeService {
         validUrls.push(normalizeUrl(raw));
       } catch (err) {
         if (!options.ignoreInvalidURLs) {
-          throw new Error(`Invalid URL in batch "${raw}": ${(err as Error).message}`);
+          throw new Error(`Invalid URL in batch "${raw}": ${(err as Error).message}`, { cause: err });
         }
         errors.push({
           id: crypto.randomUUID(),

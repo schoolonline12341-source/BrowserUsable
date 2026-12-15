@@ -183,7 +183,11 @@ export function buildIndexedState(
 
     let label = compactText(
       el.attr('aria-label') ||
-        (tag === 'input' || tag === 'textarea' ? el.attr('value') : el.text()) ||
+        (isPassword
+          ? ''
+          : tag === 'input' || tag === 'textarea'
+          ? el.attr('value')
+          : el.text()) ||
         el.attr('title') ||
         placeholder ||
         '',

@@ -6,27 +6,34 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=20.0.0"
   },
   "workspaces": [
     "packages/*",
     "sdk/js"
   ],
   "scripts": {
-    "build": "npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/web && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli",
+    "build": "npm run typecheck && npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/web && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli",
     "build:backend": "npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli",
     "dev": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 0.0.0.0",
     "start": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 0.0.0.0",
     "mcp": "node --disable-warning=ExperimentalWarning packages/mcp/dist/index.js",
     "cli": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint packages/*/src sdk/js/src tests",
+    "format": "prettier --write \"packages/*/src/**/*.{ts,tsx}\" \"sdk/js/src/**/*.ts\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"packages/*/src/**/*.{ts,tsx}\" \"sdk/js/src/**/*.ts\" \"tests/**/*.ts\"",
     "test": "vitest run",
     "test:python": "python3 -m unittest discover -s sdk/python/tests -v",
     "clean": "rm -rf packages/*/dist sdk/js/dist"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^3.2.4"
   },
   "repository": {

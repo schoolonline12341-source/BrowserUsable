@@ -149,7 +149,7 @@ export class BrowserUsableEngine {
     const sources: string[] = [];
     let combinedHtml = '';
     let combinedMd = '';
-    let primaryMeta: { title?: string; description?: string; author?: string; publishedTime?: string; ogImage?: string; jsonLd: unknown[]; url: string } = {
+    const primaryMeta: { title?: string; description?: string; author?: string; publishedTime?: string; ogImage?: string; jsonLd: unknown[]; url: string } = {
       jsonLd: [],
       url: options.urls[0] ?? '',
     };

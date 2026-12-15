@@ -100,7 +100,7 @@ export class DocumentParserService {
   async parse(options: ParseOptions): Promise<ParseResult> {
     const start = Date.now();
     let buf: Buffer;
-    let source = '';
+    let source: string;
     let filename = options.filename;
     let headerCt = options.mimeType;
 
@@ -140,8 +140,8 @@ export class DocumentParserService {
 
     const mimeType = guessMimeType(filename, headerCt, buf);
     const warnings: string[] = [];
-    let markdown = '';
-    let text = '';
+    let markdown: string;
+    let text: string;
     let html: string | undefined;
     let tables: string[][][] | undefined;
     let structured: unknown;
@@ -150,7 +150,7 @@ export class DocumentParserService {
     let author: string | undefined;
     let headers: string[] | undefined;
     let rowCount: number | undefined;
-    let format = 'text';
+    let format: string;
 
     try {
       if (mimeType === 'application/pdf') {

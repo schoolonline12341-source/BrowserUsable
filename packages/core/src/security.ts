@@ -67,7 +67,7 @@ export async function assertSafeUrl(
   try {
     normalized = normalizeUrl(rawUrl);
   } catch (err) {
-    throw new Error(`Invalid URL "${rawUrl}": ${(err as Error).message}`);
+    throw new Error(`Invalid URL "${rawUrl}": ${(err as Error).message}`, { cause: err });
   }
   const url = new URL(normalized);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {

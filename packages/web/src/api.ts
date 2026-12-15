@@ -11,7 +11,7 @@ export async function apiFetch<T = Record<string, unknown>>(
     headers: { ...headers, ...(options.headers as Record<string, string> | undefined) },
   });
   const text = await res.text();
-  let json: unknown = {};
+  let json: unknown;
   try {
     json = text ? JSON.parse(text) : {};
   } catch {
