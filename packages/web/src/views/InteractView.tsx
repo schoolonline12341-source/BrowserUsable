@@ -168,21 +168,46 @@ export function InteractView() {
                   <div
                     key={t.id}
                     className={`pill ${t.active ? 'selected' : ''}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-                    onClick={() => !t.active && void callInteract({ tabAction: 'switch', tabId: t.id })}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, paddingRight: session.tabs!.length > 1 ? 6 : undefined }}
                   >
-                    <span className="mono">{t.id}</span>
-                    <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {t.title || t.url}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => !t.active && void callInteract({ tabAction: 'switch', tabId: t.id })}
+                      aria-current={t.active ? 'page' : undefined}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        background: 'none',
+                        border: 'none',
+                        color: 'inherit',
+                        font: 'inherit',
+                        padding: 0,
+                        cursor: t.active ? 'default' : 'pointer',
+                      }}
+                    >
+                      <span className="mono">{t.id}</span>
+                      <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {t.title || t.url}
+                      </span>
+                    </button>
                     {session.tabs!.length > 1 && (
-                      <X
-                        size={12}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void callInteract({ tabAction: 'close', tabId: t.id });
+                      <button
+                        type="button"
+                        aria-label={`Close ${t.id}`}
+                        onClick={() => void callInteract({ tabAction: 'close', tabId: t.id })}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          background: 'none',
+                          border: 'none',
+                          color: 'inherit',
+                          padding: 2,
+                          cursor: 'pointer',
                         }}
-                      />
+                      >
+                        <X size={12} />
+                      </button>
                     )}
                   </div>
                 ))}

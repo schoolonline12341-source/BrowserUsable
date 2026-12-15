@@ -168,8 +168,8 @@ npm run test:python
 ## Docker
 
 ```bash
-docker compose up --build                    # single-service default
-docker compose --profile full up --build     # optional SearXNG + Ollama
+docker compose up --build                                # single-service default
+docker compose --profile search --profile llm up --build # optional SearXNG + Ollama
 ```
 
 ## License

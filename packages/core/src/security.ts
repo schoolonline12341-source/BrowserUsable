@@ -17,6 +17,9 @@ export function normalizeUrl(raw: string): string {
     ? trimmed
     : `https://${trimmed}`;
   const parsed = new URL(withScheme);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Disallowed protocol "${parsed.protocol}" (only http/https are supported)`);
+  }
   parsed.hash = '';
   return parsed.toString();
 }
@@ -37,17 +40,77 @@ export function isPrivateIpv4(ip: string): boolean {
   return false;
 }
 
+function parseIpv6Hextets(raw: string): number[] | null {
+  let ip = raw.toLowerCase().replace(/^\[|\]$/g, '');
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+
+  // Convert trailing dotted-quad IPv4 (e.g. ::ffff:127.0.0.1) into two hextets
+  const lastColon = ip.lastIndexOf(':');
+  if (lastColon !== -1 && ip.slice(lastColon + 1).includes('.')) {
+    const v4 = ip.slice(lastColon + 1);
+    if (!net.isIPv4(v4)) return null;
+    const octets = v4.split('.').map((o) => Number.parseInt(o, 10));
+    const h1 = ((octets[0] << 8) | octets[1]).toString(16);
+    const h2 = ((octets[2] << 8) | octets[3]).toString(16);
+    ip = `${ip.slice(0, lastColon + 1)}${h1}:${h2}`;
+  }
+
+  const dblIdx = ip.indexOf('::');
+  if (dblIdx !== -1) {
+    if (ip.indexOf('::', dblIdx + 1) !== -1) return null;
+    const left = ip.slice(0, dblIdx).split(':').filter(Boolean);
+    const right = ip.slice(dblIdx + 2).split(':').filter(Boolean);
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    const full = [...left, ...Array(missing).fill('0'), ...right];
+    const nums = full.map((h) => Number.parseInt(h, 16));
+    return nums.some((n) => Number.isNaN(n) || n < 0 || n > 0xffff) ? null : nums;
+  }
+
+  const parts = ip.split(':');
+  if (parts.length !== 8) return null;
+  const nums = parts.map((h) => Number.parseInt(h, 16));
+  return nums.some((n) => Number.isNaN(n) || n < 0 || n > 0xffff) ? null : nums;
+}
+
+function hextetsToIpv4(high: number, low: number): string {
+  return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+}
+
 export function isPrivateIpv6(ip: string): boolean {
-  const lower = ip.toLowerCase().replace(/^\[|\]$/g, '');
-  if (lower === '::' || lower === '::1') return true;
-  if (lower.startsWith('fe80:') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
-    return true; // link-local fe80::/10
+  const h = parseIpv6Hextets(ip);
+  if (!h) return true; // fail closed on unparseable IPv6
+
+  const allZeroPrefix6 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
+  // Unspecified :: or loopback ::1
+  if (allZeroPrefix6 && (h[6] === 0 && (h[7] === 0 || h[7] === 1))) return true;
+  // IPv4-compatible ::a.b.c.d
+  if (allZeroPrefix6) return isPrivateIpv4(hextetsToIpv4(h[6], h[7]));
+  // IPv4-mapped ::ffff:a.b.c.d or ::ffff:7f00:1
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return isPrivateIpv4(hextetsToIpv4(h[6], h[7]));
   }
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA fc00::/7
-  if (lower.startsWith('::ffff:')) {
-    const mapped = lower.slice('::ffff:'.length);
-    if (net.isIPv4(mapped)) return isPrivateIpv4(mapped);
+  // NAT64 well-known prefix 64:ff9b::/96
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+    return isPrivateIpv4(hextetsToIpv4(h[6], h[7]));
   }
+  // NAT64 local-use prefix 64:ff9b:1::/48
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) return true;
+  // Discard prefix 100::/64
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+  // Teredo 2001:0000::/32 (client/server IPv4 obscured in low 32 bits)
+  if (h[0] === 0x2001 && h[1] === 0x0000) return true;
+  // Documentation 2001:db8::/32
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true;
+  // 6to4 2002::/16 embeds IPv4 in h[1], h[2]
+  if (h[0] === 0x2002) return isPrivateIpv4(hextetsToIpv4(h[1], h[2]));
+  // Unique local fc00::/7
+  if ((h[0] & 0xfe00) === 0xfc00) return true;
+  // Link-local fe80::/10
+  if ((h[0] & 0xffc0) === 0xfe80) return true;
+  // Multicast ff00::/8
+  if ((h[0] & 0xff00) === 0xff00) return true;
   return false;
 }
 

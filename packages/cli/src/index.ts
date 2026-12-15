@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
 import { BrowserUsableEngine, VERSION, type OutputFormat, type SearchCategory } from '@browserusable/core';
 import { startApiServer } from '@browserusable/api';
@@ -14,11 +15,12 @@ program
   .description('Independent, free, zero-API-key, local-first web scraping, search, extraction, monitoring, and multi-tab browser workbench.')
   .version(VERSION);
 
-async function makeEngine(opts: { allowPrivate?: boolean; noRobots?: boolean } = {}) {
+async function makeEngine(opts: { allowPrivate?: boolean; noRobots?: boolean; allowLocalFiles?: boolean } = {}) {
   return BrowserUsableEngine.create({
     enableScheduler: false,
     ...(opts.allowPrivate ? { allowPrivateNetwork: true } : {}),
     ...(opts.noRobots ? { respectRobotsTxt: false } : {}),
+    ...(opts.allowLocalFiles ? { allowLocalFileParse: true } : {}),
   });
 }
 
@@ -195,7 +197,7 @@ program
   .description('Parse PDF, DOCX, CSV, TSV, JSON, XML/RSS/Atom, HTML, Markdown, or text (URL or local file).')
   .option('--json', 'Output full JSON')
   .action(async (target, opts) => {
-    const engine = await makeEngine();
+    const engine = await makeEngine({ allowLocalFiles: true });
     try {
       const isUrl = /^https?:\/\//i.test(target);
       const res = await engine.parse(isUrl ? { url: target } : { filePath: target });
@@ -251,7 +253,7 @@ program
   .command('serve')
   .description('Start the unified BrowserUsable REST API (/api/v1) + Web Playground + embedded MCP HTTP/SSE server.')
   .option('-p, --port <port>', 'Port', '3002')
-  .option('-H, --host <host>', 'Host to bind', '0.0.0.0')
+  .option('-H, --host <host>', 'Host to bind (use 0.0.0.0 explicitly to expose beyond localhost)', '127.0.0.1')
   .option('--profile <profile>', 'MCP profile: full|core|search', 'full')
   .option('--allow-private', 'Allow scraping localhost / private network URLs')
   .action(async (opts) => {
@@ -294,9 +296,11 @@ program
   .option('--client <client>', 'claude|cursor|windsurf|vscode|all', 'all')
   .action(async (opts) => {
     const home = os.homedir();
+    const cliDir = path.dirname(fileURLToPath(import.meta.url));
+    const mcpEntryPath = path.resolve(cliDir, '../../mcp/dist/index.js');
     const mcpEntry = {
       command: 'node',
-      args: ['--disable-warning=ExperimentalWarning', path.resolve(process.cwd(), 'packages/mcp/dist/index.js')],
+      args: ['--disable-warning=ExperimentalWarning', mcpEntryPath],
     };
     const targets: Array<{ name: string; file: string; key: 'mcpServers' | 'servers' }> = [];
     const want = String(opts.client).toLowerCase();

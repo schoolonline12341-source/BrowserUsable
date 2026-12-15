@@ -13,7 +13,7 @@
     "sdk/js"
   ],
   "scripts": {
-    "build": "npm run typecheck && npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/web && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli",
+    "build": "npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/web && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli && npm run typecheck",
     "build:backend": "npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli",
     "dev": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 0.0.0.0",
     "start": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 0.0.0.0",

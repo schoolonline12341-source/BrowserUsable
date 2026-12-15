@@ -4,9 +4,10 @@ import { assertUrlAllowedByPolicy, isUrlAllowedByPolicy } from './domains.js';
 import { hammingDistanceHex64 } from './markdown.js';
 import type { MapperService } from './map.js';
 import type { ScraperService } from './scrape.js';
-import { assertSafeUrl, getRootDomain, matchesPathFilters, normalizeUrl, sanitizeUrlForPattern } from './security.js';
+import { getRootDomain, matchesPathFilters, normalizeUrl, sanitizeUrlForPattern } from './security.js';
 import type { BrowserUsableStore } from './store.js';
 import type { BrowserUsableConfig, CrawlJob, CrawlOptions, ScrapeResult } from './types.js';
+import { deliverSafeWebhook } from './webhook.js';
 
 export interface CrawlProgressEvent {
   type: 'status' | 'page' | 'error' | 'done';
@@ -195,6 +196,14 @@ export class CrawlerService {
 
       job.total = Math.min(Math.max(queue.length, 1), limit);
       this.store.saveJob(job);
+      let lastPersistAt = Date.now();
+      const persistJobThrottled = () => {
+        const nowMs = Date.now();
+        if (nowMs - lastPersistAt >= 500) {
+          lastPersistAt = nowMs;
+          this.store.saveJob(job);
+        }
+      };
 
       const processOne = async (item: { url: string; depth: number }) => {
         if (ctrl.cancelled || job.completed >= limit) return;
@@ -269,7 +278,7 @@ export class CrawlerService {
           job.completed++;
           job.total = Math.min(Math.max(job.total, job.completed + queue.length), limit);
           job.updatedAt = new Date().toISOString();
-          this.store.saveJob(job);
+          persistJobThrottled();
 
           this.events.emit(`crawl:${job.id}`, {
             type: 'page',
@@ -307,13 +316,17 @@ export class CrawlerService {
       } satisfies CrawlProgressEvent);
 
       if (opts.webhook) {
-        await this.deliverWebhook(opts.webhook, {
-          type: `crawl.${job.status}`,
-          id: job.id,
-          url: job.url,
-          completed: job.completed,
-          errors: job.errors.length,
-        });
+        await deliverSafeWebhook(
+          opts.webhook,
+          {
+            type: `crawl.${job.status}`,
+            id: job.id,
+            url: job.url,
+            completed: job.completed,
+            errors: job.errors.length,
+          },
+          { allowPrivateNetwork: this.config.allowPrivateNetwork }
+        );
       }
     } catch (err) {
       job.status = 'failed';
@@ -336,20 +349,6 @@ export class CrawlerService {
       } satisfies CrawlProgressEvent);
     } finally {
       this.controllers.delete(job.id);
-    }
-  }
-
-  private async deliverWebhook(webhookUrl: string, payload: unknown): Promise<void> {
-    try {
-      await assertSafeUrl(webhookUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
-      await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
-    } catch {
-      // ignore webhook delivery failure
     }
   }
 }

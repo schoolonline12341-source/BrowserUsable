@@ -250,7 +250,10 @@ export async function renderWithBrowser(options: {
     }
     await context.close();
     return { html, url: finalUrl, statusCode, screenshotBase64, actionsExecuted };
-  } catch {
+  } catch (err) {
+    if (process.env.BROWSERUSABLE_DEBUG) {
+      console.error(`[browserusable:browser] failed for ${options.url}: ${(err as Error).message}`);
+    }
     return null;
   } finally {
     if (browser) {

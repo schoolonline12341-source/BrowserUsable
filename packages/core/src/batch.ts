@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import type { ScraperService } from './scrape.js';
-import { assertSafeUrl, normalizeUrl } from './security.js';
+import { normalizeUrl } from './security.js';
 import type { BrowserUsableStore } from './store.js';
 import type { BatchScrapeJob, BatchScrapeOptions, BrowserUsableConfig } from './types.js';
+import { deliverSafeWebhook } from './webhook.js';
 
 export class BatchScrapeService {
   private controllers = new Map<string, { cancelled: boolean }>();
@@ -88,6 +89,7 @@ export class BatchScrapeService {
   private async runBatch(job: BatchScrapeJob, options: BatchScrapeOptions, ctrl: { cancelled: boolean }): Promise<void> {
     const concurrency = Math.min(Math.max(options.concurrency ?? this.config.maxConcurrentCrawls, 1), 16);
     const queue = [...job.urls];
+    let lastPersistAt = Date.now();
 
     const worker = async () => {
       while (queue.length > 0 && !ctrl.cancelled) {
@@ -106,7 +108,11 @@ export class BatchScrapeService {
         }
         job.completed++;
         job.updatedAt = new Date().toISOString();
-        this.store.saveJob(job);
+        const nowMs = Date.now();
+        if (nowMs - lastPersistAt >= 500) {
+          lastPersistAt = nowMs;
+          this.store.saveJob(job);
+        }
       }
     };
 
@@ -119,17 +125,11 @@ export class BatchScrapeService {
         this.store.saveJob(job);
       }
       if (options.webhook) {
-        try {
-          await assertSafeUrl(options.webhook, { allowPrivateNetwork: this.config.allowPrivateNetwork });
-          await fetch(options.webhook, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type: `batch_scrape.${job.status}`, id: job.id, completed: job.completed, total: job.total }),
-            signal: AbortSignal.timeout(8000),
-          });
-        } catch {
-          // ignore
-        }
+        await deliverSafeWebhook(
+          options.webhook,
+          { type: `batch_scrape.${job.status}`, id: job.id, completed: job.completed, total: job.total },
+          { allowPrivateNetwork: this.config.allowPrivateNetwork }
+        );
       }
     } finally {
       this.controllers.delete(job.id);

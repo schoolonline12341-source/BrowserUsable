@@ -160,7 +160,12 @@ export function buildIndexedState(
     '[role="combobox"]',
   ].join(', ');
 
-  $(interactiveSelector).each((rawIdx, node) => {
+  const tagCounts = new Map<string, number>();
+  $(interactiveSelector).each((_rawIdx, node) => {
+    const tag = node.type === 'tag' ? (node.tagName || '').toLowerCase() : '';
+    const tagOrdinal = (tagCounts.get(tag) ?? 0) + 1;
+    tagCounts.set(tag, tagOrdinal);
+
     const el = $(node);
     // Skip clearly hidden elements
     if (el.attr('hidden') !== undefined || el.attr('aria-hidden') === 'true') return;
@@ -172,7 +177,6 @@ export function buildIndexedState(
       return;
     }
 
-    const tag = node.type === 'tag' ? (node.tagName || '').toLowerCase() : '';
     const role = inferRole(tag, el);
     const id = el.attr('id');
     const name = el.attr('name');
@@ -208,7 +212,7 @@ export function buildIndexedState(
     if (id) selector = `#${id}`;
     else if (name) selector = `${tag}[name="${name.replace(/"/g, '\\"')}"]`;
     else if (href && el.attr('href')) selector = `a[href="${(el.attr('href') || '').replace(/"/g, '\\"')}"]`;
-    else selector = `${tag}:nth-of-type(${rawIdx + 1})`;
+    else selector = `${tag}:nth-of-type(${tagOrdinal})`;
 
     const parentFormNode = el.closest('form')[0];
     const formIndex = parentFormNode ? formIndexMap.get(parentFormNode) : undefined;

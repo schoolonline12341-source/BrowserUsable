@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildIndexedState, diffIndexedStates } from '../../packages/core/dist/index.js';
+import { buildIndexedState, diffIndexedStates } from '../../packages/core/src/index.js';
 
 describe('indexed AX state unit tests', () => {
   const sampleHtml = `
@@ -33,6 +33,20 @@ describe('indexed AX state unit tests', () => {
     expect(state.text).not.toContain('never-show-this');
     expect(state.text).not.toContain('Hidden link');
     expect(state.elements.some((e) => e.text === 'Docs')).toBe(true);
+  });
+
+  it('uses per-tag sibling counts for fallback CSS selectors when id/name/href are absent', () => {
+    const html = `
+      <html><body>
+        <input type="text" placeholder="first" />
+        <button>First</button>
+        <input type="text" placeholder="second" />
+        <button>Second</button>
+      </body></html>
+    `;
+    const state = buildIndexedState(html, 'https://example.com');
+    const secondBtn = state.elements.find((e) => e.text === 'Second');
+    expect(secondBtn?.selector).toBe('button:nth-of-type(2)');
   });
 
   it('computes accurate semantic diffs between states', () => {

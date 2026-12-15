@@ -6,7 +6,7 @@ import {
   matchesDomainPattern,
   redactSecrets,
   resolveScopedSecret,
-} from '../../packages/core/dist/index.js';
+} from '../../packages/core/src/index.js';
 
 describe('domains & secrets unit tests', () => {
   it('supports plain host, www, wildcard, host:port, and scheme/path patterns', () => {
@@ -17,8 +17,30 @@ describe('domains & secrets unit tests', () => {
     expect(matchesDomainPattern('http://localhost:8080/a', 'localhost:8080')).toBe(true);
     expect(matchesDomainPattern('http://localhost:9000/a', 'localhost:8080')).toBe(false);
     expect(matchesDomainPattern('https://example.com/docs/v1', 'https://example.com/docs')).toBe(true);
+    expect(matchesDomainPattern('https://example.com/docs-evil', 'https://example.com/docs')).toBe(false);
     expect(matchesDomainPattern('https://example.com/blog', 'https://example.com/docs')).toBe(false);
     expect(matchesDomainPattern('ftp://example.com/file', '*.example.com')).toBe(false);
+  });
+
+  it('prohibitedDomains always overrides allowedDomains', () => {
+    expect(
+      isUrlAllowedByPolicy('https://ads.example.com/banner', {
+        allowedDomains: ['*.example.com'],
+        prohibitedDomains: ['ads.example.com'],
+      })
+    ).toBe(false);
+    expect(
+      isUrlAllowedByPolicy('https://docs.example.com/guide', {
+        allowedDomains: ['*.example.com'],
+        prohibitedDomains: ['ads.example.com'],
+      })
+    ).toBe(true);
+    expect(() =>
+      assertUrlAllowedByPolicy('https://ads.example.com/banner', {
+        allowedDomains: ['*.example.com'],
+        prohibitedDomains: ['ads.example.com'],
+      })
+    ).toThrow(/prohibitedDomains/);
   });
 
   it('throws clear errors when assertUrlAllowedByPolicy rejects a URL', () => {

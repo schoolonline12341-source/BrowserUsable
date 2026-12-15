@@ -11,6 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import {
   BrowserUsableEngine,
+  summarizeCookieJar,
   VERSION,
   type BrowserUsableConfig,
   type CrawlProgressEvent,
@@ -59,16 +60,66 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   const sseTransports = new Map<string, SSEServerTransport>();
   const webDist = resolveWebDistDir(options.webDistDir);
 
-  app.use('*', cors({ origin: '*', allowHeaders: ['*'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] }));
+  const allowedOrigins = new Set(engine.config.corsOrigins ?? []);
+  app.use(
+    '*',
+    cors({
+      origin: (origin, c) => {
+        if (!origin) return '';
+        if (allowedOrigins.has('*') || allowedOrigins.has(origin)) return origin;
+        try {
+          const reqOrigin = new URL(c.req.url).origin;
+          if (origin === reqOrigin) return origin;
+        } catch {
+          // ignore
+        }
+        return '';
+      },
+      allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-BrowserUsable-API-Key', 'Mcp-Session-Id'],
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    })
+  );
 
-  // Global JSON body-size cap (5 MB) — mitigates oversized payload / schema validation DoS (GHSA-mrhx-c7xc-m3w5).
+  // Global streaming JSON body-size cap (5 MB) — catches both Content-Length and chunked transfers
+  // without Content-Length (mitigates oversized payload / schema validation DoS, GHSA-mrhx-c7xc-m3w5).
   // Multipart uploads (/api/v1/parse) enforce their own 25 MB limit inside the route handler.
+  const MAX_JSON_BYTES = 5 * 1024 * 1024;
   app.use('*', async (c, next) => {
     const ct = (c.req.header('content-type') ?? '').toLowerCase();
-    if (!ct.includes('multipart/form-data')) {
+    const method = c.req.method.toUpperCase();
+    const isJsonCandidate =
+      !ct.includes('multipart/form-data') &&
+      (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
+      c.req.path !== '/mcp' &&
+      c.req.path !== '/messages';
+    if (isJsonCandidate) {
       const cl = Number.parseInt(c.req.header('content-length') ?? '0', 10);
-      if (Number.isFinite(cl) && cl > 5 * 1024 * 1024) {
+      if (Number.isFinite(cl) && cl > MAX_JSON_BYTES) {
         return c.json({ success: false, error: 'Request body exceeds 5 MB JSON limit' }, 413);
+      }
+      if (c.req.raw.body) {
+        const reader = c.req.raw.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            total += value.byteLength;
+            if (total > MAX_JSON_BYTES) {
+              await reader.cancel().catch(() => undefined);
+              return c.json({ success: false, error: 'Request body exceeds 5 MB JSON limit' }, 413);
+            }
+            chunks.push(value);
+          }
+        }
+        const buf = Buffer.concat(chunks.map((ch) => Buffer.from(ch)));
+        const rawText = buf.toString('utf8');
+        // Cache parsed JSON via Hono's body parser override so route handlers don't re-read the consumed stream
+        Object.defineProperty(c.req, 'json', {
+          configurable: true,
+          value: async () => (rawText ? JSON.parse(rawText) : {}),
+        });
       }
     }
     return next();
@@ -91,6 +142,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
 
   // Global clean error handler
   app.onError((err, c) => {
+    if (err instanceof SyntaxError && err.message.toLowerCase().includes('json')) {
+      return c.json({ success: false, error: 'Invalid JSON request body' }, 400);
+    }
     return c.json({ success: false, error: err.message || 'Internal Server Error' }, 500);
   });
 
@@ -112,7 +166,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.get('/api/v1/mcp-tools', (c) => c.json({ profile: mcpProfile, tools: getToolCatalog(mcpProfile) }));
 
   // ---------------- SCRAPE ----------------
-  const handleScrape = async (c: { req: { json(): Promise<unknown> }; json(d: unknown, s?: number): Response }, v1 = false) => {
+  const handleScrape = async (c: { req: { json(): Promise<unknown> }; json(d: unknown, s?: number): Response }) => {
     const body = await c.req.json();
     const parsed = scrapeSchema.safeParse(body);
     if (!parsed.success) {
@@ -124,9 +178,6 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     });
     if (!res.success && res.metadata.statusCode === 0) {
       return c.json({ success: false, error: res.error, metadata: res.metadata }, 400);
-    }
-    if (v1) {
-      return c.json({ success: res.success, data: res });
     }
     return c.json({
       success: res.success,
@@ -190,7 +241,11 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.get('/api/v1/session/:sessionId', (c) => {
     const state = engine.getInteractState(c.req.param('sessionId'));
     if (!state) return c.json({ success: false, error: 'Session not found' }, 404);
-    return c.json({ success: true, session: state });
+    const { cookies, ...safeState } = state;
+    return c.json({
+      success: true,
+      session: { ...safeState, ...summarizeCookieJar(cookies) },
+    });
   });
 
   app.delete('/api/v1/session/:sessionId', (c) => {
@@ -200,7 +255,15 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // ---------------- BROWSER PROFILES ----------------
-  app.get('/api/v1/profiles', (c) => c.json({ success: true, profiles: engine.listProfiles() }));
+  app.get('/api/v1/profiles', (c) =>
+    c.json({
+      success: true,
+      profiles: engine.listProfiles().map(({ cookies, ...rest }) => ({
+        ...rest,
+        ...summarizeCookieJar(cookies),
+      })),
+    })
+  );
   app.delete('/api/v1/profiles/:name', (c) => {
     const name = c.req.param('name');
     const ok = engine.deleteProfile(name);
@@ -213,17 +276,21 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (!Array.isArray(body.urls) || body.urls.length === 0) {
       return c.json({ success: false, error: 'Provide non-empty "urls" array' }, 400);
     }
-    const job = await engine.startBatchScrape({
-      urls: body.urls.map(String),
-      concurrency: typeof body.concurrency === 'number' ? body.concurrency : undefined,
-      ignoreInvalidURLs: body.ignoreInvalidURLs !== false,
-      webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
-      scrapeOptions: (body.scrapeOptions as Record<string, unknown> | undefined) ?? {
-        formats: Array.isArray(body.formats) ? (body.formats as OutputFormat[]) : ['markdown'],
-      },
-    });
-    const base = new URL(c.req.url).origin;
-    return c.json({ success: true, id: job.id, url: `${base}/api/v1/batch/${job.id}` });
+    try {
+      const job = await engine.startBatchScrape({
+        urls: body.urls.map(String),
+        concurrency: typeof body.concurrency === 'number' ? body.concurrency : undefined,
+        ignoreInvalidURLs: body.ignoreInvalidURLs !== false,
+        webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
+        scrapeOptions: (body.scrapeOptions as Record<string, unknown> | undefined) ?? {
+          formats: Array.isArray(body.formats) ? (body.formats as OutputFormat[]) : ['markdown'],
+        },
+      });
+      const base = new URL(c.req.url).origin;
+      return c.json({ success: true, id: job.id, url: `${base}/api/v1/batch/${job.id}` });
+    } catch (err) {
+      return c.json({ success: false, error: (err as Error).message }, 400);
+    }
   });
 
   app.get('/api/v1/batch/:id', (c) => {
@@ -273,29 +340,33 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (typeof body.url !== 'string' || !body.url.trim()) {
       return c.json({ success: false, error: 'Provide "url"' }, 400);
     }
-    const job = await engine.startCrawl({
-      url: body.url,
-      limit: typeof body.limit === 'number' ? body.limit : 20,
-      maxDiscoveryDepth: typeof body.maxDiscoveryDepth === 'number' ? body.maxDiscoveryDepth : undefined,
-      maxDepth: typeof body.maxDepth === 'number' ? body.maxDepth : undefined,
-      includePaths: Array.isArray(body.includePaths) ? body.includePaths.map(String) : undefined,
-      excludePaths: Array.isArray(body.excludePaths) ? body.excludePaths.map(String) : undefined,
-      allowExternalLinks: Boolean(body.allowExternalLinks),
-      allowSubdomains: Boolean(body.allowSubdomains),
-      crawlEntireDomain: Boolean(body.crawlEntireDomain),
-      ignoreSitemap: Boolean(body.ignoreSitemap),
-      ignoreQueryParameters: body.ignoreQueryParameters !== false,
-      deduplicateSimilarURLs: body.deduplicateSimilarURLs !== false,
-      delay: typeof body.delay === 'number' ? body.delay : undefined,
-      concurrency: typeof body.concurrency === 'number' ? body.concurrency : undefined,
-      respectRobotsTxt: typeof body.respectRobotsTxt === 'boolean' ? body.respectRobotsTxt : undefined,
-      webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
-      scrapeOptions: body.scrapeOptions as Record<string, unknown> | undefined,
-      allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
-      prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
-    });
-    const base = new URL(c.req.url).origin;
-    return c.json({ success: true, id: job.id, url: `${base}/api/v1/crawl/${job.id}` });
+    try {
+      const job = await engine.startCrawl({
+        url: body.url,
+        limit: typeof body.limit === 'number' ? body.limit : 20,
+        maxDiscoveryDepth: typeof body.maxDiscoveryDepth === 'number' ? body.maxDiscoveryDepth : undefined,
+        maxDepth: typeof body.maxDepth === 'number' ? body.maxDepth : undefined,
+        includePaths: Array.isArray(body.includePaths) ? body.includePaths.map(String) : undefined,
+        excludePaths: Array.isArray(body.excludePaths) ? body.excludePaths.map(String) : undefined,
+        allowExternalLinks: Boolean(body.allowExternalLinks),
+        allowSubdomains: Boolean(body.allowSubdomains),
+        crawlEntireDomain: Boolean(body.crawlEntireDomain),
+        ignoreSitemap: Boolean(body.ignoreSitemap),
+        ignoreQueryParameters: body.ignoreQueryParameters !== false,
+        deduplicateSimilarURLs: body.deduplicateSimilarURLs !== false,
+        delay: typeof body.delay === 'number' ? body.delay : undefined,
+        concurrency: typeof body.concurrency === 'number' ? body.concurrency : undefined,
+        respectRobotsTxt: typeof body.respectRobotsTxt === 'boolean' ? body.respectRobotsTxt : undefined,
+        webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
+        scrapeOptions: body.scrapeOptions as Record<string, unknown> | undefined,
+        allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
+        prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
+      });
+      const base = new URL(c.req.url).origin;
+      return c.json({ success: true, id: job.id, url: `${base}/api/v1/crawl/${job.id}` });
+    } catch (err) {
+      return c.json({ success: false, error: (err as Error).message }, 400);
+    }
   };
   app.post('/api/v1/crawl', (c) => handleStartCrawl(c as never));
 
@@ -326,48 +397,62 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json({ success: ok, status: ok ? 'cancelled' : 'not_found' }, ok ? 200 : 404);
   });
 
-  // Live SSE crawl progress stream (bonus over polling!)
+  // Live SSE crawl progress stream (attach listener before checking status to avoid completion race)
   app.get('/api/v1/crawl/:id/stream', (c) => {
     const id = c.req.param('id');
     const existing = engine.getCrawlJob(id);
     if (!existing) return c.json({ success: false, error: 'Crawl job not found' }, 404);
 
     return streamSSE(c, async (stream) => {
+      let done = false;
+      let resolveDone: (() => void) | null = null;
+      const donePromise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const finish = () => {
+        if (done) return;
+        done = true;
+        engine.crawler.events.off(`crawl:${id}`, listener);
+        resolveDone?.();
+      };
+      const listener = async (ev: CrawlProgressEvent) => {
+        if (done) return;
+        try {
+          await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
+          if (ev.type === 'done') finish();
+        } catch {
+          finish();
+        }
+      };
+
+      // Subscribe FIRST before checking current status so a 'done' event emitted mid-write cannot be missed
+      engine.crawler.events.on(`crawl:${id}`, listener);
+      c.req.raw.signal.addEventListener('abort', finish, { once: true });
+
+      const current = engine.getCrawlJob(id) ?? existing;
       await stream.writeSSE({
         event: 'status',
         data: JSON.stringify({
           type: 'status',
           jobId: id,
-          status: existing.status,
-          completed: existing.completed,
-          total: existing.total,
-          skipped: existing.skipped,
+          status: current.status,
+          completed: current.completed,
+          total: current.total,
+          skipped: current.skipped,
         }),
       });
-      if (['completed', 'failed', 'cancelled'].includes(existing.status)) {
-        await stream.writeSSE({ event: 'done', data: JSON.stringify({ type: 'done', status: existing.status, completed: existing.completed }) });
+      if (['completed', 'failed', 'cancelled'].includes(current.status)) {
+        if (!done) {
+          await stream.writeSSE({
+            event: 'done',
+            data: JSON.stringify({ type: 'done', status: current.status, completed: current.completed }),
+          });
+        }
+        finish();
         return;
       }
 
-      await new Promise<void>((resolve) => {
-        const listener = async (ev: CrawlProgressEvent) => {
-          try {
-            await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
-            if (ev.type === 'done') {
-              engine.crawler.events.off(`crawl:${id}`, listener);
-              resolve();
-            }
-          } catch {
-            engine.crawler.events.off(`crawl:${id}`, listener);
-            resolve();
-          }
-        };
-        engine.crawler.events.on(`crawl:${id}`, listener);
-        c.req.raw.signal.addEventListener('abort', () => {
-          engine.crawler.events.off(`crawl:${id}`, listener);
-          resolve();
-        });
-      });
+      await donePromise;
     });
   });
 
@@ -535,17 +620,21 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (typeof body.url !== 'string' || !body.url.trim()) {
       return c.json({ success: false, error: 'Provide "url"' }, 400);
     }
-    const m = engine.createMonitor({
-      name: typeof body.name === 'string' ? body.name : undefined,
-      url: body.url,
-      intervalSeconds: typeof body.intervalSeconds === 'number' ? body.intervalSeconds : 3600,
-      enabled: body.enabled !== false,
-      onlyMainContent: body.onlyMainContent !== false,
-      selector: typeof body.selector === 'string' ? body.selector : undefined,
-      webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
-      tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
-    });
-    return c.json({ success: true, monitor: m }, 201);
+    try {
+      const m = engine.createMonitor({
+        name: typeof body.name === 'string' ? body.name : undefined,
+        url: body.url,
+        intervalSeconds: typeof body.intervalSeconds === 'number' ? body.intervalSeconds : 3600,
+        enabled: body.enabled !== false,
+        onlyMainContent: body.onlyMainContent !== false,
+        selector: typeof body.selector === 'string' ? body.selector : undefined,
+        webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
+        tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+      });
+      return c.json({ success: true, monitor: m }, 201);
+    } catch (err) {
+      return c.json({ success: false, error: (err as Error).message }, 400);
+    }
   });
 
   app.get('/api/v1/monitors/:id', (c) => {
@@ -556,18 +645,22 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
 
   app.patch('/api/v1/monitors/:id', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
-    const updated = engine.updateMonitor(c.req.param('id'), {
-      name: typeof body.name === 'string' ? body.name : undefined,
-      url: typeof body.url === 'string' ? body.url : undefined,
-      intervalSeconds: typeof body.intervalSeconds === 'number' ? body.intervalSeconds : undefined,
-      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
-      onlyMainContent: typeof body.onlyMainContent === 'boolean' ? body.onlyMainContent : undefined,
-      selector: typeof body.selector === 'string' ? body.selector : undefined,
-      webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
-      tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
-    });
-    if (!updated) return c.json({ success: false, error: 'Monitor not found' }, 404);
-    return c.json({ success: true, monitor: updated });
+    try {
+      const updated = engine.updateMonitor(c.req.param('id'), {
+        name: typeof body.name === 'string' ? body.name : undefined,
+        url: typeof body.url === 'string' ? body.url : undefined,
+        intervalSeconds: typeof body.intervalSeconds === 'number' ? body.intervalSeconds : undefined,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        onlyMainContent: typeof body.onlyMainContent === 'boolean' ? body.onlyMainContent : undefined,
+        selector: typeof body.selector === 'string' ? body.selector : undefined,
+        webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
+        tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+      });
+      if (!updated) return c.json({ success: false, error: 'Monitor not found' }, 404);
+      return c.json({ success: true, monitor: updated });
+    } catch (err) {
+      return c.json({ success: false, error: (err as Error).message }, 400);
+    }
   });
 
   app.delete('/api/v1/monitors/:id', (c) => {
@@ -737,7 +830,7 @@ export interface StartApiServerOptions {
 
 export async function startApiServer(options: StartApiServerOptions = {}) {
   const port = options.port ?? Number.parseInt(process.env.PORT ?? '3002', 10);
-  const host = options.host ?? process.env.HOST ?? '0.0.0.0';
+  const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const engine = await BrowserUsableEngine.create(options.engineOverrides);
   const app = createApiApp({ engine, webDistDir: options.webDistDir, mcpProfile: options.mcpProfile });
 

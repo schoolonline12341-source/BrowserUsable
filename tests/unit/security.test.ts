@@ -7,11 +7,12 @@ import {
   assertSafeUrl,
   getRootDomain,
   isAllowedByRobots,
+  isPrivateIpv6,
   matchesPathFilters,
   normalizeUrl,
   parseRobotsTxt,
   sanitizeUrlForPattern,
-} from '../../packages/core/dist/index.js';
+} from '../../packages/core/src/index.js';
 
 describe('security & robots unit tests', () => {
   let tmpDir: string;
@@ -45,6 +46,33 @@ describe('security & robots unit tests', () => {
     expect(matchesPathFilters('https://example.com/docs/private', undefined, ['/docs/private*'])).toBe(
       false
     );
+  });
+
+  it('blocks IPv4-mapped, hex-normalized, NAT64, 6to4, Teredo, ULA, link-local, and multicast IPv6 SSRF vectors', async () => {
+    const blocked = [
+      '::',
+      '::1',
+      '::127.0.0.1',
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      '::ffff:169.254.169.254',
+      '64:ff9b::127.0.0.1',
+      '64:ff9b:1::1',
+      '2002:7f00:0001::',
+      '2001::1',
+      '100::1',
+      '2001:db8::1',
+      'fe80::1',
+      'fd00::1',
+      'ff02::1',
+    ];
+    for (const addr of blocked) {
+      expect(isPrivateIpv6(addr), `expected ${addr} to be blocked`).toBe(true);
+    }
+    expect(isPrivateIpv6('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
+    await expect(assertSafeUrl('http://[::ffff:127.0.0.1]/admin')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('http://[::ffff:169.254.169.254]/latest/meta-data')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('http://[64:ff9b::127.0.0.1]/')).rejects.toThrow(/Blocked/);
   });
 
   it('rejects private/loopback/metadata IPs and non-HTTP protocols', async () => {

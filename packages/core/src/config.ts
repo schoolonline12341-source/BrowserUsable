@@ -54,12 +54,17 @@ export function resolveConfig(overrides: Partial<BrowserUsableConfig> = {}): Bro
       parseBool(process.env.BROWSERUSABLE_ENABLE_SCHEDULER, true),
     allowLocalFileParse:
       overrides.allowLocalFileParse ??
-      parseBool(process.env.BROWSERUSABLE_ALLOW_LOCAL_FILES, true),
+      parseBool(process.env.BROWSERUSABLE_ALLOW_LOCAL_FILES, false),
     allowedFileRoot:
       overrides.allowedFileRoot ??
       process.env.BROWSERUSABLE_FILE_ROOT ??
       process.cwd(),
     apiKey: overrides.apiKey ?? process.env.BROWSERUSABLE_API_KEY ?? undefined,
+    corsOrigins:
+      overrides.corsOrigins ??
+      (process.env.BROWSERUSABLE_CORS_ORIGINS
+        ? process.env.BROWSERUSABLE_CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+        : []),
     searxngUrl: overrides.searxngUrl ?? process.env.SEARXNG_URL,
     braveApiKey: overrides.braveApiKey ?? process.env.BRAVE_API_KEY,
     tavilyApiKey: overrides.tavilyApiKey ?? process.env.TAVILY_API_KEY,

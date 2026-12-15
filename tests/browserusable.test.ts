@@ -723,12 +723,14 @@ describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
     expect(sClosed.tabs?.length).toBe(1);
     expect(apiHandle.engine.stopInteract(s1.sessionId)).toBe(true);
 
-    // Cookie profile survived session stop and is visible via REST /api/v1/profiles!
+    // Cookie profile survived session stop and is visible via REST /api/v1/profiles with values REDACTED!
     const profRes = await (await fetch(`${apiUrl}/api/v1/profiles`)).json() as {
-      profiles: Array<{ name: string; cookies: Record<string, string> }>;
+      profiles: Array<{ name: string; cookieCount: number; cookieNames: string[]; cookieDomains: string[] }>;
     };
     const qa = profRes.profiles.find((p) => p.name === 'qa-bot');
-    expect(qa?.cookies.bu_profile_tok).toBe('persisted99');
+    expect(qa?.cookieNames).toContain('bu_profile_tok');
+    expect(qa?.cookieCount).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(qa)).not.toContain('persisted99');
 
     // Reusing profile in a brand-new session carries cookies automatically
     const sReused = await apiHandle.engine.interact({ url: `${fixtureUrl}/form`, profile: 'qa-bot' });
@@ -779,10 +781,79 @@ describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
     void res;
     expect(statusCode).toBe(413);
   });
+
+  it('rejects chunked JSON bodies exceeding 5 MB without Content-Length with 413', async () => {
+    const statusCode = await new Promise<number>((resolve, reject) => {
+      const u = new URL(`${apiUrl}/api/v1/scrape`);
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' },
+        },
+        (r) => {
+          resolve(r.statusCode ?? 0);
+          r.resume();
+          req.destroy();
+        }
+      );
+      req.on('error', (err) => {
+        if (err.message.includes('ECONNRESET')) return;
+        reject(err);
+      });
+      const chunk = Buffer.alloc(1024 * 1024, 'a');
+      for (let i = 0; i < 6; i++) req.write(chunk);
+      req.end();
+    });
+    expect(statusCode).toBe(413);
+  });
+
+  it('redacts cookie values in /profiles and /session/:id and returns 400 on invalid crawl/monitor URLs', async () => {
+    const sStart = await fetch(`${apiUrl}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: `${fixtureUrl}/login`, profile: 'redact-test' }),
+    });
+    const started = (await sStart.json()) as { sessionId: string };
+    await fetch(`${apiUrl}/api/v1/session/${started.sessionId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actions: [
+          { type: 'fill', selector: 'input[name="user"]', text: 'alice' },
+          { type: 'submit' },
+        ],
+      }),
+    });
+    const sessJson = await (await fetch(`${apiUrl}/api/v1/session/${started.sessionId}`)).text();
+    const profJson = await (await fetch(`${apiUrl}/api/v1/profiles`)).text();
+    expect(sessJson).not.toContain('demo-123');
+    expect(profJson).not.toContain('demo-123');
+    expect(sessJson).toContain('"cookieCount"');
+    expect(profJson).toContain('"cookieCount"');
+    apiHandle.engine.stopInteract(started.sessionId);
+    await fetch(`${apiUrl}/api/v1/profiles/redact-test`, { method: 'DELETE' });
+
+    const badCrawl = await fetch(`${apiUrl}/api/v1/crawl`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://blocked.example', prohibitedDomains: ['blocked.example'] }),
+    });
+    expect(badCrawl.status).toBe(400);
+
+    const badMon = await fetch(`${apiUrl}/api/v1/monitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'ftp://invalid.example' }),
+    });
+    expect(badMon.status).toBe(400);
+  });
 });
 
 describe('Live Allowlisted Public API Smoke Test', () => {
-  it('queries GitHub + npm via developerSearch with zero API keys', async () => {
+  it.skipIf(process.env.RUN_LIVE_TESTS !== '1')('queries GitHub + npm via developerSearch with zero API keys', async () => {
     const res = await apiHandle.engine.developerSearch('model context protocol', 6);
     expect(res.success).toBe(true);
     expect(res.results.length).toBeGreaterThan(0);

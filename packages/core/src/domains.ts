@@ -58,8 +58,10 @@ export function matchesDomainPattern(urlStr: string, rawPattern: string, mode: '
       if (pUrl.hostname.toLowerCase() !== host) return false;
       if (pUrl.port && pUrl.port !== u.port) return false;
       if (pUrl.pathname && pUrl.pathname !== '/') {
-        const prefix = pUrl.pathname.endsWith('/') ? pUrl.pathname : pUrl.pathname;
-        return u.pathname.toLowerCase().startsWith(prefix.toLowerCase());
+        const prefix = pUrl.pathname.replace(/\/+$/, '').toLowerCase();
+        const candidatePath = u.pathname.toLowerCase();
+        // Enforce segment boundary so /docs does not match /docs-evil
+        return candidatePath === prefix || candidatePath.startsWith(`${prefix}/`);
       }
       return true;
     } catch {
@@ -95,23 +97,25 @@ export function matchesDomainPattern(urlStr: string, rawPattern: string, mode: '
 
 export function isUrlAllowedByPolicy(urlStr: string, policy?: DomainPolicy): boolean {
   if (!policy) return true;
+  // Deny always wins over allow
+  const prohibited = policy.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
+  if (prohibited.length > 0 && prohibited.some((p) => matchesDomainPattern(urlStr, p, 'prohibit'))) {
+    return false;
+  }
   const allowed = policy.allowedDomains?.filter((p) => p.trim().length > 0) ?? [];
   if (allowed.length > 0) {
     return allowed.some((p) => matchesDomainPattern(urlStr, p, 'allow'));
-  }
-  const prohibited = policy.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
-  if (prohibited.length > 0) {
-    return !prohibited.some((p) => matchesDomainPattern(urlStr, p, 'prohibit'));
   }
   return true;
 }
 
 export function assertUrlAllowedByPolicy(urlStr: string, policy?: DomainPolicy): void {
   if (!isUrlAllowedByPolicy(urlStr, policy)) {
-    const reason =
-      policy?.allowedDomains?.length
-        ? `not in allowedDomains [${policy.allowedDomains.join(', ')}]`
-        : `matched prohibitedDomains [${policy?.prohibitedDomains?.join(', ') ?? ''}]`;
+    const prohibited = policy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
+    const matchedProhibit = prohibited.some((p) => matchesDomainPattern(urlStr, p, 'prohibit'));
+    const reason = matchedProhibit
+      ? `matched prohibitedDomains [${prohibited.join(', ')}]`
+      : `not in allowedDomains [${policy?.allowedDomains?.join(', ') ?? ''}]`;
     throw new Error(`Blocked by domain policy: "${urlStr}" is ${reason}`);
   }
 }

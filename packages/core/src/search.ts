@@ -53,7 +53,7 @@ export class SearchService {
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await res.text();
     const $ = cheerio.load(html);
     const hits: RawHit[] = [];
@@ -79,7 +79,7 @@ export class SearchService {
       headers: { 'User-Agent': this.config.defaultUserAgent },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
       query?: { search?: Array<{ title: string; snippet: string; pageid: number; timestamp?: string }> };
     };
@@ -98,7 +98,7 @@ export class SearchService {
     const tag = isNews ? 'story' : '(story,show_hn,ask_hn)';
     const url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=${encodeURIComponent(tag)}&hitsPerPage=${Math.min(limit, 15)}`;
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
       hits?: Array<{ title?: string; url?: string; story_text?: string; objectID: string; created_at?: string; points?: number; num_comments?: number }>;
     };
@@ -126,7 +126,7 @@ export class SearchService {
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
       items?: Array<{ full_name: string; html_url: string; description?: string; stargazers_count: number; updated_at?: string }>;
     };
@@ -248,6 +248,9 @@ export class SearchService {
     if (categories.includes('gov') && !effectiveQuery.includes('site:gov')) {
       effectiveQuery += ' site:gov';
     }
+    if (categories.includes('research') && !effectiveQuery.includes('site:arxiv.org')) {
+      effectiveQuery += ' (site:arxiv.org OR site:pubmed.ncbi.nlm.nih.gov OR site:semanticscholar.org)';
+    }
 
     const jobs: Array<{ name: string; run: () => Promise<RawHit[]> }> = [];
 
@@ -316,10 +319,14 @@ export class SearchService {
       .sort((a, b) => b.rankScore - a.rankScore)
       .slice(0, limit);
 
-    // Optional full-page scrape enrichment
+    // Optional full-page scrape enrichment with bounded concurrency (max 4)
     if (options.scrapeOptions) {
-      const enriched = await Promise.all(
-        ranked.map(async (item) => {
+      const enrichConcurrency = 4;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (cursor < ranked.length) {
+          const i = cursor++;
+          const item = ranked[i];
           const scraped = await this.scraper.scrape({
             ...options.scrapeOptions,
             url: item.url,
@@ -332,10 +339,11 @@ export class SearchService {
           } else {
             item.scrapeError = scraped.error;
           }
-          return item;
-        })
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(enrichConcurrency, ranked.length) }, () => runWorker())
       );
-      ranked.splice(0, ranked.length, ...enriched);
     }
 
     const durationMs = Date.now() - start;

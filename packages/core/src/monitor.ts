@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import type { ScraperService } from './scrape.js';
-import { assertSafeUrl, normalizeUrl } from './security.js';
+import { normalizeUrl } from './security.js';
 import type { BrowserUsableStore } from './store.js';
 import type { BrowserUsableConfig, Monitor, MonitorCheck } from './types.js';
+import { deliverSafeWebhook } from './webhook.js';
 
 export class MonitorService {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -218,11 +219,15 @@ export class MonitorService {
         monitor.lastChangeAt = now;
         monitor.changeCount++;
         if (monitor.webhook) {
-          void this.notifyWebhook(monitor.webhook, {
-            event: 'monitor.change',
-            monitor: { id: monitor.id, name: monitor.name, url: monitor.url },
-            check: { id: check.id, status, summary, addedLines, removedLines, wordDelta, checkedAt: now },
-          });
+          void deliverSafeWebhook(
+            monitor.webhook,
+            {
+              event: 'monitor.change',
+              monitor: { id: monitor.id, name: monitor.name, url: monitor.url },
+              check: { id: check.id, status, summary, addedLines, removedLines, wordDelta, checkedAt: now },
+            },
+            { allowPrivateNetwork: this.config.allowPrivateNetwork }
+          );
         }
       }
       monitor.updatedAt = now;
@@ -231,20 +236,6 @@ export class MonitorService {
       return check;
     } finally {
       this.running.delete(monitorId);
-    }
-  }
-
-  private async notifyWebhook(webhookUrl: string, payload: unknown): Promise<void> {
-    try {
-      await assertSafeUrl(webhookUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
-      await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
-    } catch {
-      // ignore webhook error
     }
   }
 }

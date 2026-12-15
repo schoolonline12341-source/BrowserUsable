@@ -47,8 +47,16 @@ export class MapperService {
     }
   }
 
-  private async fetchSitemapUrls(sitemapUrl: string, visited: Set<string>, depth: number, out: Map<string, MapLink>, limit: number): Promise<void> {
+  private async fetchSitemapUrls(
+    sitemapUrl: string,
+    visited: Set<string>,
+    depth: number,
+    out: Map<string, MapLink>,
+    limit: number,
+    scope: { baseHost: string; baseRoot: string; includeSubdomains: boolean }
+  ): Promise<void> {
     if (depth > 3 || visited.has(sitemapUrl) || out.size >= limit * 2) return;
+    if (!this.isSameScope(sitemapUrl, scope.baseHost, scope.baseRoot, scope.includeSubdomains)) return;
     visited.add(sitemapUrl);
 
     try {
@@ -73,7 +81,7 @@ export class MapperService {
         for (const item of list.slice(0, 30)) {
           const loc = (item as Record<string, unknown>)?.loc;
           if (typeof loc === 'string') {
-            await this.fetchSitemapUrls(loc.trim(), visited, depth + 1, out, limit);
+            await this.fetchSitemapUrls(loc.trim(), visited, depth + 1, out, limit, scope);
           }
         }
       }
@@ -215,8 +223,9 @@ export class MapperService {
       }
 
       const smOut = new Map<string, MapLink>();
+      const scope = { baseHost, baseRoot, includeSubdomains };
       for (const sm of sitemapCandidates) {
-        await this.fetchSitemapUrls(sm, visitedSitemaps, 0, smOut, limit);
+        await this.fetchSitemapUrls(sm, visitedSitemaps, 0, smOut, limit, scope);
         if (smOut.size >= limit * 2) break;
       }
       for (const entry of smOut.values()) {
@@ -225,6 +234,7 @@ export class MapperService {
     }
 
     // 2. HTML seed discovery (+ optional shallow BFS if not sitemapOnly)
+    const discoveredFeeds = new Set<string>();
     if (!options.sitemapOnly) {
       const queue: Array<{ url: string; depth: number }> = [{ url: seedUrl, depth: 0 }];
       const crawled = new Set<string>();
@@ -246,12 +256,12 @@ export class MapperService {
           const pageTitle = $('title').first().text().trim() || undefined;
           addCandidate(res.finalUrl, { url: res.finalUrl, title: pageTitle, source: current.depth === 0 ? 'seed' : 'html' });
 
-          // Also discover RSS/Atom <link rel="alternate"> feeds!
+          // Discover RSS/Atom <link rel="alternate"> feeds and fetch them after HTML scan
           $('link[rel="alternate"]').each((_, el) => {
             const type = ($(el).attr('type') || '').toLowerCase();
             if (type.includes('rss') || type.includes('atom')) {
               const feedHref = resolveAbsUrl($(el).attr('href'), res.finalUrl);
-              if (feedHref) sitemapCandidates.add(feedHref);
+              if (feedHref) discoveredFeeds.add(feedHref);
             }
           });
 
@@ -270,6 +280,18 @@ export class MapperService {
           });
         } catch (err) {
           warnings.push(`Failed to scan ${current.url}: ${(err as Error).message}`);
+        }
+      }
+
+      if (discoveredFeeds.size > 0 && rawFound.size < limit * 2) {
+        const feedOut = new Map<string, MapLink>();
+        const scope = { baseHost, baseRoot, includeSubdomains };
+        for (const feedUrl of discoveredFeeds) {
+          await this.fetchSitemapUrls(feedUrl, visitedSitemaps, 0, feedOut, limit, scope);
+          if (feedOut.size >= limit * 2) break;
+        }
+        for (const entry of feedOut.values()) {
+          addCandidate(entry.url, entry);
         }
       }
     }

@@ -131,33 +131,51 @@ export class RawCdpClient {
       { stdio: ['ignore', 'ignore', 'pipe'] }
     );
 
-    const wsUrl = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
+    const cleanupOnError = () => {
+      try {
         proc.kill('SIGTERM');
-        reject(new Error(`Chrome did not expose DevTools WebSocket within ${timeoutMs}ms`));
-      }, timeoutMs);
-      let stderrBuf = '';
-      proc.stderr?.on('data', (chunk) => {
-        stderrBuf += String(chunk);
-        const match = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (match) {
-          clearTimeout(timer);
-          resolve(match[1]);
-        }
-      });
-      proc.on('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited early with code ${code}: ${stderrBuf.slice(-300)}`));
-      });
-    });
+      } catch {
+        // ignore
+      }
+      try {
+        fs.rmSync(userDataDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    };
 
-    // Attach to a page target rather than browser root
-    const parsed = new URL(wsUrl);
-    const httpBase = `http://${parsed.hostname}:${parsed.port}`;
-    const listRes = await fetch(`${httpBase}/json/list`, { signal: AbortSignal.timeout(5000) });
-    const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
-    const pageWs = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? wsUrl;
-    return RawCdpClient.connect(pageWs, timeoutMs, proc, userDataDir);
+    try {
+      const wsUrl = await new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`Chrome did not expose DevTools WebSocket within ${timeoutMs}ms`));
+        }, timeoutMs);
+        let stderrBuf = '';
+        proc.stderr?.on('data', (chunk) => {
+          stderrBuf += String(chunk);
+          const match = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+          if (match) {
+            clearTimeout(timer);
+            resolve(match[1]);
+          }
+        });
+        proc.on('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`Chrome exited early with code ${code}: ${stderrBuf.slice(-300)}`));
+        });
+      });
+
+      // Attach to a page target rather than browser root
+      const parsed = new URL(wsUrl);
+      const httpBase = `http://${parsed.hostname}:${parsed.port}`;
+      const listRes = await fetch(`${httpBase}/json/list`, { signal: AbortSignal.timeout(5000) });
+      const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+      const pageWs =
+        targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? wsUrl;
+      return await RawCdpClient.connect(pageWs, timeoutMs, proc, userDataDir);
+    } catch (err) {
+      cleanupOnError();
+      throw err;
+    }
   }
 
   send(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<Record<string, unknown>> {
@@ -182,16 +200,20 @@ export class RawCdpClient {
   }
 
   async navigate(url: string, waitMs = 600): Promise<void> {
+    const prevHref = await this.evaluate<string>('location.href').catch(() => 'about:blank');
     await this.send('Page.navigate', { url });
-    // Simple readyState polling avoids race conditions on slow pages
+    // Wait for navigation to commit past previous URL (e.g. about:blank) and finish loading
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 150));
       try {
-        const res = await this.evaluate<string>('document.readyState');
-        if (res === 'complete' || res === 'interactive') break;
+        const state = await this.evaluate<{ href: string; ready: string }>(
+          '({ href: location.href, ready: document.readyState })'
+        );
+        const committed = state.href !== prevHref || url.startsWith('about:') || url === prevHref;
+        if (committed && (state.ready === 'complete' || state.ready === 'interactive')) break;
       } catch {
-        // context switching during navigation
+        // execution context resets during navigation
       }
     }
     if (waitMs > 0) await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
@@ -272,7 +294,10 @@ export async function renderWithRawCdp(options: {
     const { html, url } = await client.getContent();
     const screenshotBase64 = options.wantScreenshot ? await client.screenshotPngBase64() : undefined;
     return { html, url: url || options.url, statusCode: 200, screenshotBase64 };
-  } catch {
+  } catch (err) {
+    if (process.env.BROWSERUSABLE_DEBUG) {
+      console.error(`[browserusable:cdp] failed for ${options.url}: ${(err as Error).message}`);
+    }
     return null;
   } finally {
     if (client) await client.close();

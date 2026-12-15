@@ -269,6 +269,8 @@ export class BrowserUsableStore {
     };
   }
 
+  private cacheWrites = 0;
+
   setCache(key: string, url: string, result: ScrapeResult, ttlMs: number, etag?: string, lastModified?: string): void {
     const now = Date.now();
     const expiresAt = now + ttlMs;
@@ -281,9 +283,17 @@ export class BrowserUsableStore {
            url=excluded.url, result_json=excluded.result_json, etag=excluded.etag,
            last_modified=excluded.last_modified, expires_at=excluded.expires_at, created_at=excluded.created_at`
       ).run(key, url, resultJson, etag ?? null, lastModified ?? null, expiresAt, now);
+      if (++this.cacheWrites % 25 === 0) {
+        this.db.prepare('DELETE FROM scrape_cache WHERE expires_at < ?').run(now);
+      }
       return;
     }
     this.mem.cache[key] = { key, url, resultJson, etag, lastModified, expiresAt, createdAt: now };
+    if (++this.cacheWrites % 25 === 0) {
+      for (const [k, row] of Object.entries(this.mem.cache)) {
+        if (row.expiresAt < now) delete this.mem.cache[k];
+      }
+    }
     this.scheduleFlush();
   }
 
@@ -408,6 +418,12 @@ export class BrowserUsableStore {
       this.db.prepare(
         'INSERT INTO monitor_checks (id, monitor_id, payload_json, checked_at) VALUES (?, ?, ?, ?)'
       ).run(check.id, check.monitorId, payload, check.checkedAt);
+      // Keep only the latest 200 checks per monitor to bound SQLite growth
+      this.db.prepare(
+        `DELETE FROM monitor_checks WHERE monitor_id = ? AND id NOT IN (
+           SELECT id FROM monitor_checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT 200
+         )`
+      ).run(check.monitorId, check.monitorId);
       return;
     }
     if (!this.mem.monitorChecks[check.monitorId]) this.mem.monitorChecks[check.monitorId] = [];

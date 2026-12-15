@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { buildIndexedState, diffIndexedStates, type IndexedElement, type IndexedPageState } from './ax.js';
+import { mergeSetCookies, normalizeCookieJar } from './cookies.js';
 import {
   assertUrlAllowedByPolicy,
   redactSecrets,
@@ -8,7 +9,7 @@ import {
   type DomainPolicy,
   type SecretVault,
 } from './domains.js';
-import { SmartFetcher, parseSetCookies } from './fetcher.js';
+import { SmartFetcher } from './fetcher.js';
 import { convertHtmlToDocument, resolveAbsUrl } from './markdown.js';
 import { normalizeUrl } from './security.js';
 import type { BrowserUsableStore } from './store.js';
@@ -32,6 +33,7 @@ interface LiveTab {
   indexedState?: IndexedPageState;
   history: string[];
   historyIndex: number;
+  pendingFormValues: Map<string, string>;
 }
 
 interface LiveVirtualSession {
@@ -66,6 +68,9 @@ export class InteractService {
       title: t.title,
       history: t.history.slice(-20),
       historyIndex: Math.min(t.historyIndex, 19),
+      ...(t.pendingFormValues.size > 0
+        ? { pendingFormValues: Object.fromEntries(t.pendingFormValues.entries()) }
+        : {}),
     }));
     session.state.actionLog = session.actionLog.slice(-100);
     session.state.updatedAt = new Date().toISOString();
@@ -75,7 +80,7 @@ export class InteractService {
       const existing = this.store.getProfile(session.state.profile);
       const profile: BrowserProfile = {
         name: session.state.profile,
-        cookies: { ...session.state.cookies },
+        cookies: normalizeCookieJar(session.state.cookies, session.state.url),
         lastUrl: session.state.url,
         createdAt: existing?.createdAt ?? session.state.updatedAt,
         updatedAt: session.state.updatedAt,
@@ -120,7 +125,7 @@ export class InteractService {
     // Re-check final URL after redirects so redirects cannot escape domain allow/prohibit policy
     assertUrlAllowedByPolicy(res.finalUrl, policy);
 
-    session.state.cookies = parseSetCookies(res.setCookies, session.state.cookies);
+    session.state.cookies = mergeSetCookies(session.state.cookies, res.setCookies, res.finalUrl);
     tab.url = res.finalUrl;
     tab.html = res.text;
 
@@ -276,7 +281,7 @@ export class InteractService {
         const tabs = new Map<string, LiveTab>();
         const savedTabs = saved.tabs && saved.tabs.length > 0
           ? saved.tabs
-          : [{ id: 'tab-1', url: saved.url, title: saved.title, history: saved.history, historyIndex: saved.historyIndex }];
+          : [{ id: 'tab-1', url: saved.url, title: saved.title, history: saved.history, historyIndex: saved.historyIndex, pendingFormValues: undefined }];
         for (const st of savedTabs) {
           tabs.set(st.id, {
             id: st.id,
@@ -286,8 +291,10 @@ export class InteractService {
             lastMarkdown: '',
             history: [...st.history],
             historyIndex: st.historyIndex,
+            pendingFormValues: new Map(Object.entries(st.pendingFormValues ?? {})),
           });
         }
+        saved.cookies = normalizeCookieJar(saved.cookies, saved.url);
         const activeTabId = saved.activeTabId && tabs.has(saved.activeTabId) ? saved.activeTabId : savedTabs[0].id;
         session = {
           state: saved,
@@ -352,6 +359,7 @@ export class InteractService {
         lastMarkdown: '',
         history: [],
         historyIndex: -1,
+        pendingFormValues: new Map(),
       };
       session = {
         state: {
@@ -362,7 +370,9 @@ export class InteractService {
           historyIndex: -1,
           createdAt: now,
           updatedAt: now,
-          cookies: existingProfile ? { ...existingProfile.cookies } : {},
+          cookies: existingProfile
+            ? normalizeCookieJar(existingProfile.cookies, existingProfile.lastUrl ?? startUrl)
+            : [],
           profile: req.profile,
           allowedDomains: req.allowedDomains,
           prohibitedDomains: req.prohibitedDomains,
@@ -402,7 +412,22 @@ export class InteractService {
     if (req.tabAction === 'new') {
       session.tabCounter += 1;
       const newId = `tab-${session.tabCounter}`;
-      const targetUrl = req.url ? normalizeUrl(req.url) : session.tabs.get(session.activeTabId)?.url ?? '';
+      let targetUrl = session.tabs.get(session.activeTabId)?.url ?? '';
+      if (req.url) {
+        try {
+          targetUrl = normalizeUrl(req.url);
+        } catch (err) {
+          return {
+            success: false,
+            sessionId: session.state.sessionId,
+            url: '',
+            mode: 'virtual-dom',
+            output: '',
+            actionsExecuted: [],
+            error: (err as Error).message,
+          };
+        }
+      }
       if (!targetUrl) {
         return {
           success: false,
@@ -421,6 +446,7 @@ export class InteractService {
         lastMarkdown: '',
         history: [],
         historyIndex: -1,
+        pendingFormValues: new Map(),
       };
       try {
         await this.loadUrlIntoTab(session, newTab, targetUrl, policy, { pushHistory: true });
@@ -466,7 +492,7 @@ export class InteractService {
 
     const activeTab = session.tabs.get(session.activeTabId)!;
     const prevState = activeTab.indexedState;
-    const pendingFormValues = new Map<string, string>();
+    const pendingFormValues = activeTab.pendingFormValues;
     const actionList: ScrapeAction[] = [...(req.actions ?? [])];
 
     if (req.prompt && actionList.length === 0) {
@@ -734,16 +760,46 @@ export class InteractService {
     const params = new URLSearchParams();
 
     form.find('input, select, textarea').each((_, el) => {
-      const name = $(el).attr('name');
+      const node = $(el);
+      const name = node.attr('name');
       if (!name) return;
-      const type = ($(el).attr('type') || '').toLowerCase();
-      if (type === 'submit' || type === 'button' || type === 'reset') return;
-      const val = overrides.has(name) ? overrides.get(name)! : $(el).attr('value') ?? '';
-      params.append(name, val);
+      const tag = (el.type === 'tag' ? el.tagName : '').toLowerCase();
+      const type = (node.attr('type') || '').toLowerCase();
+      if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') return;
+
+      if (overrides.has(name)) {
+        params.append(name, overrides.get(name)!);
+        return;
+      }
+
+      if (type === 'checkbox' || type === 'radio') {
+        if (node.attr('checked') !== undefined) {
+          params.append(name, node.attr('value') ?? 'on');
+        }
+        return;
+      }
+
+      if (tag === 'select') {
+        const selected = node.find('option[selected]').first();
+        const chosen = selected.length > 0 ? selected : node.find('option').first();
+        if (chosen.length > 0) {
+          params.append(name, chosen.attr('value') ?? chosen.text());
+        }
+        return;
+      }
+
+      if (tag === 'textarea') {
+        params.append(name, node.text() ?? '');
+        return;
+      }
+
+      params.append(name, node.attr('value') ?? '');
     });
     for (const [k, v] of overrides.entries()) {
       if (!params.has(k)) params.append(k, v);
     }
+    // Clear pending form values after submission so stale secrets do not linger across navigations
+    overrides.clear();
 
     if (method === 'POST') {
       await this.loadUrlIntoTab(session, tab, actionUrl, policy, { method: 'POST', body: params, pushHistory: true });

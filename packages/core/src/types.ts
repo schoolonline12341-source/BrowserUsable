@@ -386,6 +386,8 @@ export interface AgentJob {
   finishedAt?: string;
 }
 
+import type { LegacyOrScopedCookies } from './cookies.js';
+
 export interface InteractTabSummary {
   id: string;
   url: string;
@@ -427,11 +429,18 @@ export interface InteractSessionState {
   historyIndex: number;
   createdAt: string;
   updatedAt: string;
-  cookies: Record<string, string>;
+  cookies: LegacyOrScopedCookies;
   profile?: string;
   allowedDomains?: string[];
   prohibitedDomains?: string[];
-  tabs?: Array<{ id: string; url: string; title?: string; history: string[]; historyIndex: number }>;
+  tabs?: Array<{
+    id: string;
+    url: string;
+    title?: string;
+    history: string[];
+    historyIndex: number;
+    pendingFormValues?: Record<string, string>;
+  }>;
   activeTabId?: string;
   actionLog?: ActionTraceEntry[];
 }
@@ -486,7 +495,7 @@ export interface InteractResult {
 
 export interface BrowserProfile {
   name: string;
-  cookies: Record<string, string>;
+  cookies: LegacyOrScopedCookies;
   lastUrl?: string;
   createdAt: string;
   updatedAt: string;
@@ -659,6 +668,7 @@ export interface BrowserUsableConfig {
   allowLocalFileParse: boolean;
   allowedFileRoot?: string;
   apiKey?: string;
+  corsOrigins?: string[];
   searxngUrl?: string;
   braveApiKey?: string;
   tavilyApiKey?: string;

@@ -5,7 +5,7 @@ import {
   hammingDistanceHex64,
   resolveConfig,
   simHash64,
-} from '../../packages/core/dist/index.js';
+} from '../../packages/core/src/index.js';
 
 describe('markdown & heuristic extraction unit tests', () => {
   it('preserves h1 headings, code language fences, tables, and strips cookie/nav clutter', () => {

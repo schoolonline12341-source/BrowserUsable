@@ -2,6 +2,8 @@ export * from './types.js';
 export * from './config.js';
 export * from './security.js';
 export * from './domains.js';
+export * from './cookies.js';
+export * from './webhook.js';
 export * from './ax.js';
 export * from './cdp.js';
 export * from './robots.js';

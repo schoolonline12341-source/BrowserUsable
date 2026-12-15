@@ -76,7 +76,9 @@ export function formatScrapeText(res: Awaited<ReturnType<BrowserUsableEngine['sc
     res.images === undefined &&
     res.summary === undefined &&
     res.json === undefined &&
-    res.branding === undefined;
+    res.branding === undefined &&
+    res.ax === undefined &&
+    res.screenshot === undefined;
   if (hasOnlyMarkdown) {
     const header = [
       res.metadata.title ? `# ${res.metadata.title}` : '',

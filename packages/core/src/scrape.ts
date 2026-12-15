@@ -13,7 +13,7 @@ import {
   simHash64,
 } from './markdown.js';
 import { isAllowedByRobots, RobotsCache } from './robots.js';
-import { normalizeUrl } from './security.js';
+import { assertSafeUrl, normalizeUrl } from './security.js';
 import type { BrowserUsableStore } from './store.js';
 import type {
   BrowserUsableConfig,
@@ -141,7 +141,9 @@ export class ScraperService {
       (useBrowserMode === 'always' || wantScreenshot || hasActions) && browserInfo.available;
 
     try {
+      // SSRF check before any browser / CDP navigation (note: browser/CDP engines cannot pin DNS like pinnedNodeFetch)
       if (shouldTryBrowserFirst) {
+        await assertSafeUrl(targetUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
         if (browserInfo.kind === 'playwright') {
           const rendered = await renderWithBrowser({
             url: targetUrl,
@@ -179,6 +181,13 @@ export class ScraperService {
             rawBytes = Buffer.byteLength(rawHtml, 'utf8');
           }
         }
+        if (rawHtml) {
+          await assertSafeUrl(finalUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
+          assertUrlAllowedByPolicy(finalUrl, {
+            allowedDomains: options.allowedDomains,
+            prohibitedDomains: options.prohibitedDomains,
+          });
+        }
       }
 
       if (!rawHtml) {
@@ -189,6 +198,10 @@ export class ScraperService {
           userAgent: options.userAgent,
         });
         finalUrl = fetched.finalUrl;
+        assertUrlAllowedByPolicy(finalUrl, {
+          allowedDomains: options.allowedDomains,
+          prohibitedDomains: options.prohibitedDomains,
+        });
         statusCode = fetched.statusCode;
         contentType = fetched.contentType;
         etag = fetched.headers.etag;
@@ -247,9 +260,12 @@ export class ScraperService {
           browserInfo.available &&
           looksLikeJsShell(rawHtml)
         ) {
+          await assertSafeUrl(finalUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
+          let upgradedHtml = '';
+          let upgradedFinalUrl = finalUrl;
           if (browserInfo.kind === 'playwright') {
             const rendered = await renderWithBrowser({
-              url: targetUrl,
+              url: finalUrl,
               chromePath: this.config.chromePath,
               timeoutMs: options.timeout ?? this.config.defaultTimeoutMs,
               waitFor: options.waitFor ?? 400,
@@ -259,29 +275,37 @@ export class ScraperService {
               mobile: options.mobile,
             });
             if (rendered) {
-              rawHtml = rendered.html;
-              finalUrl = rendered.url;
+              upgradedHtml = rendered.html;
+              upgradedFinalUrl = rendered.url;
               statusCode = rendered.statusCode;
               screenshot = rendered.screenshotBase64;
               engine = 'browser';
-              rawBytes = Buffer.byteLength(rawHtml, 'utf8');
             }
           } else if (browserInfo.kind === 'cdp') {
             const rendered = await renderWithRawCdp({
-              url: targetUrl,
+              url: finalUrl,
               cdpUrl: browserInfo.cdpUrl,
               executablePath: browserInfo.executablePath,
               waitFor: options.waitFor ?? 400,
               wantScreenshot,
             });
             if (rendered) {
-              rawHtml = rendered.html;
-              finalUrl = rendered.url;
+              upgradedHtml = rendered.html;
+              upgradedFinalUrl = rendered.url;
               statusCode = rendered.statusCode;
               screenshot = rendered.screenshotBase64;
               engine = 'cdp';
-              rawBytes = Buffer.byteLength(rawHtml, 'utf8');
             }
+          }
+          if (upgradedHtml) {
+            await assertSafeUrl(upgradedFinalUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
+            assertUrlAllowedByPolicy(upgradedFinalUrl, {
+              allowedDomains: options.allowedDomains,
+              prohibitedDomains: options.prohibitedDomains,
+            });
+            rawHtml = upgradedHtml;
+            finalUrl = upgradedFinalUrl;
+            rawBytes = Buffer.byteLength(rawHtml, 'utf8');
           }
         } else if (looksLikeJsShell(rawHtml) && !browserInfo.available) {
           warnings.push(
