@@ -48,6 +48,7 @@ export function resolveConfig(overrides: Partial<BrowserUsableConfig> = {}): Bro
       overrides.perDomainDelayMs ??
       parseIntOr(process.env.BROWSERUSABLE_DOMAIN_DELAY_MS, 150),
     chromePath: overrides.chromePath ?? process.env.BROWSERUSABLE_CHROME_PATH ?? process.env.CHROME_PATH,
+    cdpUrl: overrides.cdpUrl ?? process.env.BROWSERUSABLE_CDP_URL,
     enableScheduler:
       overrides.enableScheduler ??
       parseBool(process.env.BROWSERUSABLE_ENABLE_SCHEDULER, true),

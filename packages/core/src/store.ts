@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {
   AgentJob,
   BatchScrapeJob,
+  BrowserProfile,
   CrawlJob,
   InteractSessionState,
   Monitor,
@@ -45,6 +46,7 @@ interface JsonSnapshot {
   monitors: Record<string, Monitor>;
   monitorChecks: Record<string, MonitorCheck[]>;
   sessions: Record<string, InteractSessionState>;
+  profiles: Record<string, BrowserProfile>;
   usage: UsageEvent[];
   skills: Record<string, SavedSkill>;
   feedback: FeedbackRow[];
@@ -70,6 +72,7 @@ export class BrowserUsableStore {
     monitors: {},
     monitorChecks: {},
     sessions: {},
+    profiles: {},
     usage: [],
     skills: {},
     feedback: [],
@@ -160,6 +163,11 @@ export class BrowserUsableStore {
             payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS browser_profiles (
+            name TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
         `);
         return new BrowserUsableStore('sqlite', sqlitePath, db);
       } catch {
@@ -182,6 +190,7 @@ export class BrowserUsableStore {
           monitors: parsed.monitors ?? {},
           monitorChecks: parsed.monitorChecks ?? {},
           sessions: parsed.sessions ?? {},
+          profiles: parsed.profiles ?? {},
           usage: Array.isArray(parsed.usage) ? parsed.usage : [],
           skills: parsed.skills ?? {},
           feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
@@ -458,6 +467,49 @@ export class BrowserUsableStore {
     }
     delete this.mem.sessions[scrapeId];
     this.scheduleFlush();
+  }
+
+  // ---- Persistent Browser Profiles (cookies/session reuse across runs) ----
+  saveProfile(profile: BrowserProfile): void {
+    const payload = JSON.stringify(profile);
+    if (this.db) {
+      this.db.prepare(
+        `INSERT INTO browser_profiles (name, payload_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at`
+      ).run(profile.name, payload, profile.updatedAt);
+      return;
+    }
+    this.mem.profiles[profile.name] = profile;
+    this.scheduleFlush();
+  }
+
+  getProfile(name: string): BrowserProfile | null {
+    if (this.db) {
+      const row = this.db.prepare('SELECT payload_json FROM browser_profiles WHERE name = ?').get(name);
+      return row ? (JSON.parse(String(row.payload_json)) as BrowserProfile) : null;
+    }
+    return this.mem.profiles[name] ?? null;
+  }
+
+  listProfiles(): BrowserProfile[] {
+    if (this.db) {
+      const rows = this.db.prepare('SELECT payload_json FROM browser_profiles ORDER BY updated_at DESC').all();
+      return rows.map((r) => JSON.parse(String(r.payload_json)) as BrowserProfile);
+    }
+    return Object.values(this.mem.profiles).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  deleteProfile(name: string): boolean {
+    if (this.db) {
+      const existing = this.getProfile(name);
+      if (!existing) return false;
+      this.db.prepare('DELETE FROM browser_profiles WHERE name = ?').run(name);
+      return true;
+    }
+    if (!this.mem.profiles[name]) return false;
+    delete this.mem.profiles[name];
+    this.scheduleFlush();
+    return true;
   }
 
   // ---- Usage Telemetry ----

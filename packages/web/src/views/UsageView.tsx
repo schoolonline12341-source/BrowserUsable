@@ -20,7 +20,7 @@ interface DoctorData {
   nodeVersion: string;
   platform: string;
   storage: { backend: string; path: string };
-  browser: { available: boolean; kind?: string; note: string };
+  browser: { available: boolean; kind?: string; executablePath?: string; cdpUrl?: string; note: string };
   llm: { configured: boolean; provider?: string; model?: string; note: string };
   searchProviders: { free: string[]; optionalConfigured: string[] };
   security: { allowPrivateNetwork: boolean; respectRobotsTxt: boolean; apiKeyRequired: boolean };
@@ -30,16 +30,24 @@ export function UsageView() {
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [doctor, setDoctor] = useState<DoctorData | null>(null);
   const [cache, setCache] = useState<{ entries: number; bytes: number } | null>(null);
+  const [profiles, setProfiles] = useState<Array<{ name: string; lastUrl?: string; updatedAt: string; cookies: Record<string, string> }>>([]);
 
   const loadAll = async () => {
-    const [u, d, c] = await Promise.all([
+    const [u, d, c, p] = await Promise.all([
       apiFetch<UsageData>('/v2/usage'),
       apiFetch<DoctorData>('/v2/doctor'),
       apiFetch<{ entries: number; bytes: number }>('/v2/cache'),
+      apiFetch<{ profiles: Array<{ name: string; lastUrl?: string; updatedAt: string; cookies: Record<string, string> }> }>('/v2/profiles'),
     ]);
     setUsage(u);
     setDoctor(d);
     setCache(c);
+    setProfiles(p.profiles ?? []);
+  };
+
+  const deleteProfile = async (name: string) => {
+    await apiFetch(`/v2/profiles/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    await loadAll();
   };
 
   useEffect(() => {
@@ -159,7 +167,12 @@ export function UsageView() {
             </div>
             <div className="result-item" style={{ marginBottom: 0 }}>
               <div className="stat-label">Browser Engine</div>
-              <div style={{ marginTop: 4, fontWeight: 600 }}>{doctor.browser.available ? doctor.browser.kind : 'Virtual DOM + HTTP Hydration'}</div>
+              <div style={{ marginTop: 4, fontWeight: 600 }}>
+                {doctor.browser.available ? doctor.browser.kind?.toUpperCase() : 'Virtual DOM + HTTP Hydration'}
+              </div>
+              {doctor.browser.cdpUrl && (
+                <div className="mono" style={{ fontSize: 11.5, color: 'var(--green)', marginTop: 2 }}>CDP: {doctor.browser.cdpUrl}</div>
+              )}
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>{doctor.browser.note}</div>
             </div>
             <div className="result-item" style={{ marginBottom: 0 }}>
@@ -177,6 +190,33 @@ export function UsageView() {
                 SSRF guard: {doctor.security.allowPrivateNetwork ? 'private allowed' : 'strict'} · Robots: {doctor.security.respectRobotsTxt ? 'respected' : 'override'} · Auth: {doctor.security.apiKeyRequired ? 'enabled' : 'open (free)'}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {profiles.length > 0 && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="card-header">
+            <h3 className="card-title">Saved Cookie Profiles ({profiles.length})</h3>
+            <span className="badge badge-muted">local SQLite/JSON</span>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr><th>Profile</th><th>Cookies</th><th>Last URL</th><th>Updated</th><th /></tr>
+              </thead>
+              <tbody>
+                {profiles.map((p) => (
+                  <tr key={p.name}>
+                    <td className="mono">{p.name}</td>
+                    <td className="tabular">{Object.keys(p.cookies).length}</td>
+                    <td className="mono" style={{ fontSize: 11.5, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.lastUrl ?? '—'}</td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>{p.updatedAt.slice(0, 19).replace('T', ' ')}</td>
+                    <td><button className="btn btn-sm btn-danger" onClick={() => void deleteProfile(p.name)}>Delete</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

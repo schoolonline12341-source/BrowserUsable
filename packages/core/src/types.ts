@@ -8,9 +8,10 @@ export type OutputFormat =
   | 'metadata'
   | 'json'
   | 'screenshot'
-  | 'branding';
+  | 'branding'
+  | 'ax';
 
-export type EngineUsed = 'http' | 'http+hydration' | 'browser' | 'cache' | 'virtual-dom' | 'parser';
+export type EngineUsed = 'http' | 'http+hydration' | 'browser' | 'cdp' | 'cache' | 'virtual-dom' | 'parser';
 
 export interface ExtractConfig {
   schema?: Record<string, unknown>;
@@ -19,10 +20,12 @@ export interface ExtractConfig {
 }
 
 export interface ScrapeAction {
-  type: 'wait' | 'click' | 'write' | 'fill' | 'press' | 'scroll' | 'screenshot' | 'navigate' | 'submit' | 'evaluate';
+  type: 'wait' | 'click' | 'write' | 'fill' | 'fill_secret' | 'press' | 'scroll' | 'screenshot' | 'navigate' | 'submit' | 'evaluate';
+  index?: number;
   selector?: string;
   text?: string;
   value?: string;
+  secretKey?: string;
   key?: string;
   url?: string;
   milliseconds?: number;
@@ -53,6 +56,8 @@ export interface ScrapeOptions {
   prompt?: string;
   mobile?: boolean;
   userAgent?: string;
+  allowedDomains?: string[];
+  prohibitedDomains?: string[];
 }
 
 export interface DocumentMetadata {
@@ -112,6 +117,17 @@ export interface ScrapeResult {
   json?: unknown;
   screenshot?: string;
   branding?: BrandingData;
+  ax?: string;
+  axElements?: Array<{
+    index: number;
+    role: string;
+    tag: string;
+    text: string;
+    selector: string;
+    href?: string;
+    name?: string;
+    type?: string;
+  }>;
   metadata: DocumentMetadata;
   warning?: string;
   warnings?: string[];
@@ -131,13 +147,15 @@ export interface MapOptions {
   maxDepth?: number;
   timeout?: number;
   respectRobotsTxt?: boolean;
+  allowedDomains?: string[];
+  prohibitedDomains?: string[];
 }
 
 export interface MapLink {
   url: string;
   title?: string;
   description?: string;
-  source: 'sitemap' | 'feed' | 'html' | 'seed';
+  source: 'sitemap' | 'feed' | 'html' | 'seed' | 'llms.txt';
   score?: number;
 }
 
@@ -149,7 +167,10 @@ export interface MapResult {
     sitemap: number;
     feed: number;
     html: number;
+    llmsTxt?: number;
   };
+  llmsTxtUrl?: string;
+  llmsFullTxtUrl?: string;
   durationMs: number;
   warnings?: string[];
 }
@@ -173,6 +194,8 @@ export interface CrawlOptions {
   scrapeOptions?: Partial<Omit<ScrapeOptions, 'url'>>;
   webhook?: string;
   prompt?: string;
+  allowedDomains?: string[];
+  prohibitedDomains?: string[];
 }
 
 export type JobStatus = 'pending' | 'scraping' | 'completed' | 'failed' | 'cancelled';
@@ -333,6 +356,8 @@ export interface AgentOptions {
   maxSteps?: number;
   effort?: 'low' | 'medium' | 'high';
   categories?: SearchCategory[];
+  allowedDomains?: string[];
+  prohibitedDomains?: string[];
 }
 
 export interface AgentStep {
@@ -363,6 +388,21 @@ export interface AgentJob {
   finishedAt?: string;
 }
 
+export interface InteractTabSummary {
+  id: string;
+  url: string;
+  title?: string;
+  active: boolean;
+}
+
+export interface ActionTraceEntry {
+  timestamp: string;
+  tabId: string;
+  action: ScrapeAction;
+  resultUrl: string;
+  summary: string;
+}
+
 export interface InteractRequest {
   url?: string;
   scrapeId?: string;
@@ -371,18 +411,31 @@ export interface InteractRequest {
   actions?: ScrapeAction[];
   timeout?: number;
   includeScreenshot?: boolean;
+  profile?: string;
+  allowedDomains?: string[];
+  prohibitedDomains?: string[];
+  secrets?: Record<string, string | Record<string, string>>;
+  tabAction?: 'list' | 'new' | 'switch' | 'close';
+  tabId?: string;
+  stateFormat?: 'ax' | 'markdown' | 'both';
 }
 
 export interface InteractSessionState {
   scrapeId: string;
   url: string;
   title?: string;
-  mode: 'browser' | 'virtual-dom';
+  mode: 'browser' | 'cdp' | 'virtual-dom';
   history: string[];
   historyIndex: number;
   createdAt: string;
   updatedAt: string;
   cookies: Record<string, string>;
+  profile?: string;
+  allowedDomains?: string[];
+  prohibitedDomains?: string[];
+  tabs?: Array<{ id: string; url: string; title?: string; history: string[]; historyIndex: number }>;
+  activeTabId?: string;
+  actionLog?: ActionTraceEntry[];
 }
 
 export interface InteractResult {
@@ -390,28 +443,55 @@ export interface InteractResult {
   scrapeId: string;
   url: string;
   title?: string;
-  mode: 'browser' | 'virtual-dom';
+  mode: 'browser' | 'cdp' | 'virtual-dom';
   output: string;
   markdown?: string;
+  axState?: string;
+  stateDiff?: {
+    urlChanged: boolean;
+    previousUrl?: string;
+    newUrl: string;
+    titleChanged: boolean;
+    addedElements: Array<{ index: number; role: string; text: string }>;
+    removedElements: Array<{ role: string; text: string }>;
+    summary: string;
+  };
+  tabs?: InteractTabSummary[];
+  activeTabId?: string;
+  profile?: string;
+  actionLog?: ActionTraceEntry[];
   forms?: Array<{
+    index?: number;
     id?: string;
     name?: string;
     action: string;
     method: string;
-    fields: Array<{ name: string; type: string; value?: string; placeholder?: string }>;
+    fields: Array<{ index?: number; name: string; type: string; value?: string; placeholder?: string; required?: boolean }>;
   }>;
   interactiveElements?: Array<{
     index: number;
+    role?: string;
     tag: string;
     text: string;
     href?: string;
     selector: string;
     type?: string;
+    name?: string;
+    placeholder?: string;
+    formIndex?: number;
   }>;
   screenshot?: string;
   actionsExecuted: string[];
   warnings?: string[];
   error?: string;
+}
+
+export interface BrowserProfile {
+  name: string;
+  cookies: Record<string, string>;
+  lastUrl?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Monitor {
@@ -577,6 +657,7 @@ export interface BrowserUsableConfig {
   maxConcurrentCrawls: number;
   perDomainDelayMs: number;
   chromePath?: string;
+  cdpUrl?: string;
   enableScheduler: boolean;
   allowLocalFileParse: boolean;
   allowedFileRoot?: string;
@@ -599,7 +680,7 @@ export interface DoctorReport {
   nodeVersion: string;
   platform: string;
   storage: { backend: 'sqlite' | 'json'; dataDir: string; path: string };
-  browser: { available: boolean; kind?: 'playwright' | 'chrome'; executablePath?: string; note: string };
+  browser: { available: boolean; kind?: 'playwright' | 'cdp' | 'chrome'; executablePath?: string; cdpUrl?: string; note: string };
   llm: { configured: boolean; provider?: string; model?: string; note: string };
   searchProviders: { free: string[]; optionalConfigured: string[] };
   security: { allowPrivateNetwork: boolean; respectRobotsTxt: boolean; apiKeyRequired: boolean };

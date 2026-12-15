@@ -21,6 +21,7 @@ import type {
   AgentOptions,
   BatchScrapeJob,
   BatchScrapeOptions,
+  BrowserProfile,
   BrowserUsableConfig,
   CrawlJob,
   CrawlOptions,
@@ -229,13 +230,25 @@ export class BrowserUsableEngine {
     return this.agentService.getJob(id);
   }
 
-  // ---- Interact ----
+  // ---- Interact & Persistent Profiles ----
   interact(req: InteractRequest): Promise<InteractResult> {
     return this.interactor.interact(req);
   }
 
   stopInteract(scrapeId: string): boolean {
     return this.interactor.stop(scrapeId);
+  }
+
+  getInteractState(scrapeId: string) {
+    return this.interactor.getState(scrapeId);
+  }
+
+  listProfiles(): BrowserProfile[] {
+    return this.store.listProfiles();
+  }
+
+  deleteProfile(name: string): boolean {
+    return this.store.deleteProfile(name);
   }
 
   // ---- Specialized Free Sources ----
@@ -372,7 +385,7 @@ export class BrowserUsableEngine {
   }
 
   async doctor(): Promise<DoctorReport> {
-    const browser = await detectBrowser(this.config.chromePath);
+    const browser = await detectBrowser(this.config.chromePath, false, this.config.cdpUrl);
     const llm = getLlmStatus(this.config);
     return {
       ok: true,
@@ -387,6 +400,7 @@ export class BrowserUsableEngine {
         available: browser.available,
         kind: browser.kind,
         executablePath: browser.executablePath,
+        cdpUrl: browser.cdpUrl,
         note: browser.note,
       },
       llm,

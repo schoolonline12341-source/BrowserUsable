@@ -24,13 +24,15 @@ async function makeEngine(opts: { allowPrivate?: boolean; noRobots?: boolean } =
 
 program
   .command('scrape <url>')
-  .description('Scrape a URL to clean Markdown, HTML, links, metadata, branding, summary, or JSON.')
-  .option('-f, --format <formats>', 'Comma-separated formats', 'markdown')
+  .description('Scrape a URL to clean Markdown, AX tree, HTML, links, metadata, branding, summary, or JSON.')
+  .option('-f, --format <formats>', 'Comma-separated formats (e.g. markdown,ax,links)', 'markdown')
   .option('--full-page', 'Disable main-content extraction (include nav/footer)')
   .option('--frontmatter', 'Include YAML frontmatter')
   .option('--no-cache', 'Bypass cache')
   .option('--schema <fileOrJson>', 'JSON Schema file or inline JSON for structured extraction')
   .option('--prompt <text>', 'Extraction prompt')
+  .option('--allow-domains <patterns>', 'Comma-separated domain allowlist (e.g. github.com,*.docs.rs)')
+  .option('--block-domains <patterns>', 'Comma-separated domain blocklist')
   .option('--allow-private', 'Allow localhost / private network URLs')
   .option('--no-robots', 'Ignore robots.txt')
   .option('-o, --output <file>', 'Write output to file')
@@ -53,10 +55,12 @@ program
         maxAge: opts.cache === false ? 0 : undefined,
         schema,
         prompt: opts.prompt,
+        allowedDomains: opts.allowDomains ? String(opts.allowDomains).split(',').map((s) => s.trim()) : undefined,
+        prohibitedDomains: opts.blockDomains ? String(opts.blockDomains).split(',').map((s) => s.trim()) : undefined,
       });
-      const out = opts.json || formats.length > 1 || formats[0] !== 'markdown'
+      const out = opts.json || formats.length > 1 || (formats[0] !== 'markdown' && formats[0] !== 'ax')
         ? JSON.stringify(res, null, 2)
-        : (res.markdown ?? '');
+        : (formats[0] === 'ax' ? (res.ax ?? '') : (res.markdown ?? ''));
       if (opts.output) {
         fs.writeFileSync(opts.output, out, 'utf8');
         console.error(`Saved to ${opts.output} (saved ${res.metadata.tokenSavingsPercent}% tokens)`);
@@ -90,7 +94,9 @@ program
         console.log(JSON.stringify(res, null, 2));
       } else {
         for (const l of res.links) console.log(l.url);
-        console.error(`Mapped ${res.total} URL(s) in ${res.durationMs}ms (sitemap:${res.sources.sitemap}, feed:${res.sources.feed}, html:${res.sources.html})`);
+        console.error(
+          `Mapped ${res.total} URL(s) in ${res.durationMs}ms (sitemap:${res.sources.sitemap}, feed:${res.sources.feed}, html:${res.sources.html}, llms.txt:${res.sources.llmsTxt ?? 0})`
+        );
       }
     } finally {
       engine.close();

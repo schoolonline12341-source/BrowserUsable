@@ -32,15 +32,18 @@ const OUTPUT_FORMATS = z.enum([
   'json',
   'screenshot',
   'branding',
+  'ax',
 ]);
 
 const SEARCH_CATEGORIES = z.enum(['web', 'news', 'github', 'research', 'gov', 'pdf', 'docs']);
 
 const SCRAPE_ACTION = z.object({
-  type: z.enum(['wait', 'click', 'write', 'fill', 'press', 'scroll', 'screenshot', 'navigate', 'submit', 'evaluate']),
+  type: z.enum(['wait', 'click', 'write', 'fill', 'fill_secret', 'press', 'scroll', 'screenshot', 'navigate', 'submit', 'evaluate']),
+  index: z.number().int().min(1).optional().describe('Indexed element number from AX state (e.g. 3 for [3]). Preferred over CSS selector.'),
   selector: z.string().optional(),
   text: z.string().optional(),
   value: z.string().optional(),
+  secretKey: z.string().optional().describe('Key from domain-scoped secrets vault for fill_secret.'),
   key: z.string().optional(),
   url: z.string().optional(),
   milliseconds: z.number().optional(),
@@ -102,7 +105,8 @@ export function getToolCatalog(profile: McpProfile = 'full', includeFeedback = t
     { name: 'firecrawl_research_read_paper', description: 'Read a scientific paper as Markdown (extracts open-access PDF text when available, falls back to abstract).', group: 'research', readOnly: true },
     { name: 'firecrawl_research_related_papers', description: 'Find related research papers given a DOI, arXiv ID, OpenAlex ID, or title.', group: 'research', readOnly: true },
     { name: 'firecrawl_research_lookup_protein', description: 'Look up a protein in UniProtKB: curated function, subcellular location, GO terms, evidence codes, and PubMed references.', group: 'research', readOnly: true },
-    { name: 'firecrawl_interact', description: 'Start or continue an interactive session (click, fill, submit forms, navigate, inspect DOM) via Playwright or built-in Virtual DOM.', group: 'interact', readOnly: false },
+    { name: 'firecrawl_interact', description: 'Start or continue a multi-tab interactive session (indexed [N] click/fill/submit, domain-scoped secrets with redaction, persistent cookie profiles, stateDiff) via Virtual DOM or raw CDP/Playwright.', group: 'interact', readOnly: false },
+    { name: 'firecrawl_browser_state', description: 'Return the ultra-compact numbered accessibility/interactive element state (AX tree) of a URL or active session for token-efficient agent navigation.', group: 'interact', readOnly: true },
     { name: 'firecrawl_interact_stop', description: 'Stop and clean up an interactive session by scrapeId.', group: 'interact', readOnly: false },
     { name: 'firecrawl_agent', description: 'Run an autonomous multi-step research agent across web sources and return cited findings or structured JSON.', group: 'agent', readOnly: true },
     { name: 'firecrawl_agent_status', description: 'Check status, step trace, and results of an agent job.', group: 'agent', readOnly: true },
@@ -178,6 +182,8 @@ export function createBrowserUsableMcpServer(
           schema: z.record(z.unknown()).optional().describe('Optional JSON Schema for structured extraction.'),
           prompt: z.string().optional().describe('Optional extraction prompt.'),
           actions: z.array(SCRAPE_ACTION).optional().describe('Browser actions to run before capturing content.'),
+          allowedDomains: z.array(z.string()).optional().describe('Allow only URLs matching these domains/globs.'),
+          prohibitedDomains: z.array(z.string()).optional().describe('Block URLs matching these domains/globs.'),
         },
         annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
       },
@@ -540,12 +546,19 @@ export function createBrowserUsableMcpServer(
       {
         title: 'Interact with Page',
         description:
-          'Start or continue a stateful interactive session on a web page. Supports clicking links, filling & submitting HTML forms, navigating history, cookies, and structured actions via built-in Virtual DOM (no Chrome required) or Playwright when installed.',
+          'Start or continue a stateful multi-tab interactive session on a web page. Supports indexed [N] click/fill/submit actions (like browser-use), domain allow/prohibit guardrails, domain-scoped secrets with automatic <secret:name> redaction, named persistent cookie profiles, stateDiff summaries, and replayable actionLog.',
         inputSchema: {
-          url: z.string().optional().describe('URL to start a new interactive session.'),
+          url: z.string().optional().describe('URL to start a new interactive session or open in a new tab.'),
           scrapeId: z.string().optional().describe('Existing session ID to continue.'),
-          prompt: z.string().optional().describe('Natural-language action (e.g. "click pricing", "search for TypeScript", "go back").'),
-          actions: z.array(SCRAPE_ACTION).optional().describe('Structured actions to execute in order.'),
+          prompt: z.string().optional().describe('Natural-language action (e.g. "click 3", "fill 2 with hello", "search for TypeScript", "go back").'),
+          actions: z.array(SCRAPE_ACTION).optional().describe('Structured actions to execute in order (prefer numeric `index` from axState).'),
+          profile: z.string().optional().describe('Named persistent cookie profile to load/save across runs.'),
+          allowedDomains: z.array(z.string()).optional().describe('Allow only URLs matching these domains/globs.'),
+          prohibitedDomains: z.array(z.string()).optional().describe('Block URLs matching these domains/globs.'),
+          secrets: z.record(z.union([z.string(), z.record(z.string())])).optional().describe('Domain-scoped secrets vault, e.g. {"https://*.example.com": {"password": "..."}}. Never echoed in output or logs.'),
+          tabAction: z.enum(['list', 'new', 'switch', 'close']).optional().describe('Multi-tab action.'),
+          tabId: z.string().optional().describe('Target tab ID for switch/close.'),
+          stateFormat: z.enum(['ax', 'markdown', 'both']).optional().describe('Return compact AX state, markdown, or both (default: both).'),
           code: z.string().optional(),
         },
         annotations: { readOnlyHint: false, openWorldHint: true },
@@ -553,6 +566,47 @@ export function createBrowserUsableMcpServer(
       async (args) => {
         const res = await engine.interact(args);
         return formatJsonResult(res, !res.success);
+      }
+    );
+  }
+
+  if (has('firecrawl_browser_state')) {
+    server.registerTool(
+      'firecrawl_browser_state',
+      {
+        title: 'Get Compact Indexed AX State',
+        description:
+          'Fetch a token-efficient numbered accessibility/interactive element list ([1] link, [2] textbox, [3] button) for a URL or active session.',
+        inputSchema: {
+          url: z.string().optional().describe('URL to inspect (if starting a fresh read).'),
+          scrapeId: z.string().optional().describe('Active session ID to inspect.'),
+          allowedDomains: z.array(z.string()).optional(),
+          prohibitedDomains: z.array(z.string()).optional(),
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      async (args) => {
+        if (args.scrapeId) {
+          const res = await engine.interact({
+            scrapeId: args.scrapeId,
+            stateFormat: 'ax',
+            allowedDomains: args.allowedDomains,
+            prohibitedDomains: args.prohibitedDomains,
+          });
+          if (!res.success) return formatJsonResult(res, true);
+          return { content: [{ type: 'text' as const, text: res.axState ?? res.output }] };
+        }
+        if (!args.url) {
+          return formatJsonResult({ success: false, error: 'Provide either "url" or "scrapeId".' }, true);
+        }
+        const scraped = await engine.scrape({
+          url: args.url,
+          formats: ['ax'],
+          allowedDomains: args.allowedDomains,
+          prohibitedDomains: args.prohibitedDomains,
+        });
+        if (!scraped.success) return formatJsonResult({ success: false, error: scraped.error }, true);
+        return { content: [{ type: 'text' as const, text: scraped.ax ?? '' }] };
       }
     );
   }

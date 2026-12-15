@@ -26,7 +26,7 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [mapResult, setMapResult] = useState<{ links: MapLink[]; total: number; sources: Record<string, number>; durationMs: number } | null>(null);
+  const [mapResult, setMapResult] = useState<{ links: MapLink[]; total: number; sources: Record<string, number>; llmsTxtUrl?: string; durationMs: number } | null>(null);
 
   const [crawlId, setCrawlId] = useState<string | null>(null);
   const [crawlStatus, setCrawlStatus] = useState<string>('');
@@ -40,7 +40,7 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
     setLoading(true);
     setError('');
     try {
-      const res = await apiFetch<{ success: boolean; links: MapLink[]; total: number; sources: Record<string, number>; durationMs: number }>('/v2/map', {
+      const res = await apiFetch<{ success: boolean; links: MapLink[]; total: number; sources: Record<string, number>; llmsTxtUrl?: string; durationMs: number }>('/v2/map', {
         method: 'POST',
         body: JSON.stringify({
           url: url.trim(),
@@ -192,6 +192,14 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
               <span className="badge badge-blue tabular">sitemap: {mapResult.sources.sitemap}</span>
               <span className="badge badge-orange tabular">feed: {mapResult.sources.feed}</span>
               <span className="badge badge-muted tabular">html: {mapResult.sources.html}</span>
+              {(mapResult.sources.llmsTxt ?? 0) > 0 && (
+                <span className="badge badge-green tabular">llms.txt: {mapResult.sources.llmsTxt}</span>
+              )}
+              {mapResult.llmsTxtUrl && (
+                <button className="btn btn-sm" onClick={() => onSendToScrape(mapResult.llmsTxtUrl!)}>
+                  Scrape /llms.txt
+                </button>
+              )}
               <span className="badge badge-muted tabular">{mapResult.durationMs} ms</span>
             </div>
             <button className="btn btn-sm" onClick={() => downloadFile('mapped-urls.txt', mapResult.links.map((l) => l.url).join('\n'))}>

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isUrlAllowedByPolicy } from './domains.js';
 import { completeWithLlm, extractJsonFromText, getLlmStatus } from './llm.js';
 import type { ScraperService } from './scrape.js';
 import type { SearchService } from './search.js';
@@ -132,7 +133,9 @@ export class AgentService {
         });
       }
 
+      const domainPolicy = { allowedDomains: options.allowedDomains, prohibitedDomains: options.prohibitedDomains };
       const targets = [...candidates.values()]
+        .filter((c) => isUrlAllowedByPolicy(c.url, domainPolicy))
         .sort((a, b) => b.score - a.score)
         .slice(0, maxPages);
 
@@ -146,6 +149,8 @@ export class AgentService {
             formats: ['markdown'],
             onlyMainContent: true,
             timeout: 15_000,
+            allowedDomains: options.allowedDomains,
+            prohibitedDomains: options.prohibitedDomains,
           });
           if (res.success && res.markdown && res.markdown.length > 40) {
             corpus.push({

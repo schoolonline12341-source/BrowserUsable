@@ -4,8 +4,9 @@ import type { ScrapeAction } from './types.js';
 
 export interface BrowserInfo {
   available: boolean;
-  kind?: 'playwright' | 'chrome';
+  kind?: 'playwright' | 'cdp' | 'chrome';
   executablePath?: string;
+  cdpUrl?: string;
   playwrightModule?: string;
   note: string;
 }
@@ -66,8 +67,22 @@ async function tryImportPlaywright(): Promise<{ mod: Record<string, unknown>; na
   return null;
 }
 
-export async function detectBrowser(explicitChromePath?: string, forceRefresh = false): Promise<BrowserInfo> {
+export async function detectBrowser(
+  explicitChromePath?: string,
+  forceRefresh = false,
+  cdpUrl?: string
+): Promise<BrowserInfo> {
   if (cachedDetection && !forceRefresh) return cachedDetection;
+
+  if (cdpUrl) {
+    cachedDetection = {
+      available: true,
+      kind: 'cdp',
+      cdpUrl,
+      note: `Connected to raw CDP browser endpoint at ${cdpUrl} (zero Playwright dependency).`,
+    };
+    return cachedDetection;
+  }
 
   const chromePath = findSystemChrome(explicitChromePath);
   const pw = await tryImportPlaywright();
@@ -88,16 +103,16 @@ export async function detectBrowser(explicitChromePath?: string, forceRefresh = 
   if (chromePath) {
     cachedDetection = {
       available: true,
-      kind: 'chrome',
+      kind: 'cdp',
       executablePath: chromePath,
-      note: `Detected Chrome/Chromium at ${chromePath} (install optional "playwright-core" for full JS rendering & screenshots)`,
+      note: `Detected Chrome/Chromium at ${chromePath} — using built-in zero-dep raw CDP client (no Playwright required)!`,
     };
     return cachedDetection;
   }
 
   cachedDetection = {
     available: false,
-    note: 'No local Chrome/Chromium or Playwright detected. Using fast HTTP + SPA hydration + Virtual DOM engine (zero-dep mode). Install Chrome or playwright-core to enable full headless rendering & screenshots.',
+    note: 'No local Chrome/Chromium or BROWSERUSABLE_CDP_URL detected. Using fast HTTP + SPA hydration + Indexed AX Virtual DOM engine (zero-dep mode). Install Chrome or set BROWSERUSABLE_CDP_URL to enable raw CDP JS rendering & screenshots.',
   };
   return cachedDetection;
 }

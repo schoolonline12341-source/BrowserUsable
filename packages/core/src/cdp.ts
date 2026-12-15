@@ -1,0 +1,280 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/**
+ * Zero-dependency raw Chrome DevTools Protocol (CDP) client built on Node 22's
+ * native WebSocket — inspired by browser-use's direct-CDP architecture.
+ *
+ * Works with any local Chrome/Chromium/Edge/Brave binary OR any remote CDP
+ * endpoint (e.g. BROWSERUSABLE_CDP_URL=http://127.0.0.1:9222) without requiring
+ * Playwright to be installed.
+ */
+
+interface PendingCommand {
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface CdpAXNode {
+  nodeId: string;
+  role?: { value?: string };
+  name?: { value?: string };
+  description?: { value?: string };
+  value?: { value?: string };
+  ignored?: boolean;
+  backendDOMNodeId?: number;
+}
+
+export class RawCdpClient {
+  private ws: WebSocket;
+  private nextId = 1;
+  private pending = new Map<number, PendingCommand>();
+  private closed = false;
+  private proc: ChildProcess | null = null;
+  private userDataDir: string | null = null;
+
+  private constructor(ws: WebSocket, proc: ChildProcess | null = null, userDataDir: string | null = null) {
+    this.ws = ws;
+    this.proc = proc;
+    this.userDataDir = userDataDir;
+
+    this.ws.addEventListener('message', (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as {
+          id?: number;
+          result?: Record<string, unknown>;
+          error?: { message?: string };
+        };
+        if (typeof msg.id === 'number') {
+          const p = this.pending.get(msg.id);
+          if (p) {
+            clearTimeout(p.timer);
+            this.pending.delete(msg.id);
+            if (msg.error) p.reject(new Error(`CDP error: ${msg.error.message ?? 'unknown'}`));
+            else p.resolve(msg.result ?? {});
+          }
+        }
+      } catch {
+        // ignore malformed event
+      }
+    });
+
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      for (const [, p] of this.pending) {
+        clearTimeout(p.timer);
+        p.reject(new Error('CDP connection closed'));
+      }
+      this.pending.clear();
+    });
+  }
+
+  static async connect(wsUrl: string, timeoutMs = 10_000, proc: ChildProcess | null = null, userDataDir: string | null = null): Promise<RawCdpClient> {
+    if (typeof WebSocket === 'undefined') {
+      throw new Error('Global WebSocket not available (requires Node.js >= 22)');
+    }
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error(`CDP WebSocket connect timeout (${timeoutMs}ms)`));
+      }, timeoutMs);
+      ws.addEventListener('open', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      ws.addEventListener('error', () => {
+        clearTimeout(timer);
+        reject(new Error(`CDP WebSocket failed to connect to ${wsUrl}`));
+      });
+    });
+    return new RawCdpClient(ws, proc, userDataDir);
+  }
+
+  /** Connects to a CDP HTTP base URL (e.g. http://127.0.0.1:9222) or direct ws:// URL */
+  static async connectFromEndpoint(endpoint: string, timeoutMs = 10_000): Promise<RawCdpClient> {
+    if (endpoint.startsWith('ws://') || endpoint.startsWith('wss://')) {
+      return RawCdpClient.connect(endpoint, timeoutMs);
+    }
+    const base = endpoint.replace(/\/$/, '');
+    const listRes = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!listRes.ok) throw new Error(`CDP /json/list returned HTTP ${listRes.status}`);
+    const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+    const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl) ?? targets.find((t) => t.webSocketDebuggerUrl);
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      const newRes = await fetch(`${base}/json/new?about:blank`, { method: 'PUT', signal: AbortSignal.timeout(timeoutMs) });
+      const created = (await newRes.json()) as { webSocketDebuggerUrl?: string };
+      if (!created.webSocketDebuggerUrl) throw new Error('No debuggable CDP page target found');
+      return RawCdpClient.connect(created.webSocketDebuggerUrl, timeoutMs);
+    }
+    return RawCdpClient.connect(pageTarget.webSocketDebuggerUrl, timeoutMs);
+  }
+
+  /** Launches a fresh headless Chrome/Chromium process directly with --remote-debugging-port=0 */
+  static async launchLocalChrome(executablePath: string, timeoutMs = 15_000): Promise<RawCdpClient> {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-chrome-'));
+    const proc = spawn(
+      executablePath,
+      [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${userDataDir}`,
+        'about:blank',
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] }
+    );
+
+    const wsUrl = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        proc.kill('SIGTERM');
+        reject(new Error(`Chrome did not expose DevTools WebSocket within ${timeoutMs}ms`));
+      }, timeoutMs);
+      let stderrBuf = '';
+      proc.stderr?.on('data', (chunk) => {
+        stderrBuf += String(chunk);
+        const match = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+      proc.on('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Chrome exited early with code ${code}: ${stderrBuf.slice(-300)}`));
+      });
+    });
+
+    // Attach to a page target rather than browser root
+    const parsed = new URL(wsUrl);
+    const httpBase = `http://${parsed.hostname}:${parsed.port}`;
+    const listRes = await fetch(`${httpBase}/json/list`, { signal: AbortSignal.timeout(5000) });
+    const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+    const pageWs = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? wsUrl;
+    return RawCdpClient.connect(pageWs, timeoutMs, proc, userDataDir);
+  }
+
+  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<Record<string, unknown>> {
+    if (this.closed) return Promise.reject(new Error('CDP client is closed'));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP command "${method}" timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async enableDefaults(): Promise<void> {
+    await Promise.allSettled([
+      this.send('Page.enable'),
+      this.send('Runtime.enable'),
+      this.send('Accessibility.enable'),
+    ]);
+  }
+
+  async navigate(url: string, waitMs = 600): Promise<void> {
+    await this.send('Page.navigate', { url });
+    // Simple readyState polling avoids race conditions on slow pages
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      try {
+        const res = await this.evaluate<string>('document.readyState');
+        if (res === 'complete' || res === 'interactive') break;
+      } catch {
+        // context switching during navigation
+      }
+    }
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
+  }
+
+  async evaluate<T = unknown>(expression: string): Promise<T> {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    const resultObj = res.result as { value?: T } | undefined;
+    return resultObj?.value as T;
+  }
+
+  async getContent(): Promise<{ html: string; url: string; title: string }> {
+    const data = await this.evaluate<{ html: string; url: string; title: string }>(
+      '({ html: document.documentElement.outerHTML, url: location.href, title: document.title })'
+    );
+    return data ?? { html: '', url: '', title: '' };
+  }
+
+  async getAXTree(): Promise<CdpAXNode[]> {
+    const res = await this.send('Accessibility.getFullAXTree');
+    return (res.nodes as CdpAXNode[] | undefined) ?? [];
+  }
+
+  async screenshotPngBase64(): Promise<string> {
+    const res = await this.send('Page.captureScreenshot', { format: 'png' });
+    const data = String(res.data ?? '');
+    return `data:image/png;base64,${data}`;
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    try {
+      this.ws.close();
+    } catch {
+      // ignore
+    }
+    if (this.proc) {
+      try {
+        this.proc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.proc = null;
+    }
+    if (this.userDataDir) {
+      try {
+        fs.rmSync(this.userDataDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+      this.userDataDir = null;
+    }
+  }
+}
+
+export async function renderWithRawCdp(options: {
+  url: string;
+  cdpUrl?: string;
+  executablePath?: string;
+  waitFor?: number;
+  wantScreenshot?: boolean;
+}): Promise<{ html: string; url: string; statusCode: number; screenshotBase64?: string } | null> {
+  let client: RawCdpClient | null = null;
+  try {
+    if (options.cdpUrl) {
+      client = await RawCdpClient.connectFromEndpoint(options.cdpUrl);
+    } else if (options.executablePath) {
+      client = await RawCdpClient.launchLocalChrome(options.executablePath);
+    } else {
+      return null;
+    }
+    await client.enableDefaults();
+    await client.navigate(options.url, options.waitFor ?? 400);
+    const { html, url } = await client.getContent();
+    const screenshotBase64 = options.wantScreenshot ? await client.screenshotPngBase64() : undefined;
+    return { html, url: url || options.url, statusCode: 200, screenshotBase64 };
+  } catch {
+    return null;
+  } finally {
+    if (client) await client.close();
+  }
+}

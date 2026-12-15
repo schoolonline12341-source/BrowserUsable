@@ -57,7 +57,7 @@ npm run test:python # Zero-dependency Python SDK tests
 
 ---
 
-## MCP Server (33 Tools, Zero API Key)
+## MCP Server (34 Tools, Zero API Key)
 
 ### Auto-Configure Claude Desktop, Cursor, Windsurf, or VS Code
 
@@ -101,7 +101,17 @@ When `npm start` is running:
 
 Select a smaller tool surface with `--profile full|core|search` (or `BROWSERUSABLE_MCP_PROFILE`):
 
-- **`full`** (default): all 33 tools (`firecrawl_scrape`, `firecrawl_batch_scrape`, `firecrawl_map`, `firecrawl_crawl`, `firecrawl_check_crawl_status`, `firecrawl_cancel_crawl`, `firecrawl_parse`, `firecrawl_extract`, `firecrawl_search`, `firecrawl_developer_search`, `firecrawl_gov_search`, `firecrawl_research_*`, `firecrawl_interact`, `firecrawl_interact_stop`, `firecrawl_agent`, `firecrawl_agent_status`, `firecrawl_monitor_*`, `firecrawl_credit_usage`, `firecrawl_save_skill`, `firecrawl_list_skills`, feedback tools).
+- **`full`** (default): all 34 tools (`firecrawl_scrape`, `firecrawl_batch_scrape`, `firecrawl_map`, `firecrawl_crawl`, `firecrawl_check_crawl_status`, `firecrawl_cancel_crawl`, `firecrawl_parse`, `firecrawl_extract`, `firecrawl_search`, `firecrawl_developer_search`, `firecrawl_gov_search`, `firecrawl_research_*`, `firecrawl_interact`, `firecrawl_browser_state`, `firecrawl_interact_stop`, `firecrawl_agent`, `firecrawl_agent_status`, `firecrawl_monitor_*`, `firecrawl_credit_usage`, `firecrawl_save_skill`, `firecrawl_list_skills`, feedback tools).
+
+## Phase 2 Enhancements (Inspired by `browser-use`)
+
+- **Zero-Playwright Raw CDP Client (`BROWSERUSABLE_CDP_URL`)**: attaches directly to any Chrome/Chromium debugging endpoint via Node 22 native `WebSocket` (or launches local Chrome `--headless=new --remote-debugging-port=0`) for full JS rendering, AX tree capture, and screenshots without installing Playwright.
+- **Compact Indexed AX Tree (`formats: ["ax"]` & `firecrawl_browser_state`)**: renders pages as numbered interactive elements (`[1] link`, `[2] searchbox`, `[3] button`) for unambiguous, low-token agent targeting and semantic `stateDiff` after each action.
+- **Domain Allow/Prohibit Policies (`allowedDomains` / `prohibitedDomains`)**: enforces host/subdomain/port/scheme/path glob policies across `scrape`, `map`, `crawl`, `agent`, and `interact` (including redirects and form submissions).
+- **Domain-Scoped Secrets Vault & Redaction**: pass `secrets: { "https://*.example.com": { password: "..." } }` with `fill_secret` or `<secret:password>` tokens — refused on non-matching domains and redacted to `<secret:name>` in outputs, markdown, AX trees, warnings, and action logs.
+- **Multi-Tab Sessions, Replayable Action Log & Persistent Cookie Profiles**: open/switch/close tabs in `interact`, inspect `actionLog`, and reuse named SQLite/JSON cookie profiles (`/v2/profiles`).
+- **`/llms.txt` & `/llms-full.txt` Auto-Discovery**: `map` automatically discovers and parses AI-friendly site indexes alongside `robots.txt`, `sitemap.xml`, and RSS/Atom feeds.
+- **Safety Hardening**: global 5 MB JSON body-size cap (complementing the 25 MB multipart limit on `/v2/parse`) and no unsandboxed arbitrary host code execution.
 - **`core`**: scrape, batch scrape, map, crawl, parse, extract, search, developer/gov search, interact.
 - **`search`**: web search, developer search, gov search, research papers, and UniProt protein lookup.
 

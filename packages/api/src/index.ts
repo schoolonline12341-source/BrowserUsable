@@ -100,6 +100,8 @@ const scrapeSchema = z.object({
   schema: z.record(z.unknown()).optional(),
   prompt: z.string().optional(),
   mobile: z.boolean().optional(),
+  allowedDomains: z.array(z.string()).optional(),
+  prohibitedDomains: z.array(z.string()).optional(),
 });
 
 export interface CreateApiAppOptions {
@@ -115,6 +117,19 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   const webDist = resolveWebDistDir(options.webDistDir);
 
   app.use('*', cors({ origin: '*', allowHeaders: ['*'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] }));
+
+  // Global JSON body-size cap (5 MB) — mitigates oversized payload / schema validation DoS (GHSA-mrhx-c7xc-m3w5).
+  // Multipart uploads (/v2/parse) enforce their own 25 MB limit inside the route handler.
+  app.use('*', async (c, next) => {
+    const ct = (c.req.header('content-type') ?? '').toLowerCase();
+    if (!ct.includes('multipart/form-data')) {
+      const cl = Number.parseInt(c.req.header('content-length') ?? '0', 10);
+      if (Number.isFinite(cl) && cl > 5 * 1024 * 1024) {
+        return c.json({ success: false, error: 'Request body exceeds 5 MB JSON limit' }, 413);
+      }
+    }
+    return next();
+  });
 
   // Optional Bearer / x-api-key auth (DISABLED by default — 100% free & zero-config!)
   app.use('/v2/*', async (c, next) => {
@@ -183,6 +198,8 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
         json: res.json,
         screenshot: res.screenshot,
         branding: res.branding,
+        ax: res.ax,
+        axElements: res.axElements,
         metadata: res.metadata,
         ...(res.warning ? { warning: res.warning } : {}),
         ...(res.warnings ? { warnings: res.warnings } : {}),
@@ -195,32 +212,42 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.post('/v1/scrape', (c) => handleScrape(c as never, true));
 
   // ---------------- INTERACT ----------------
+  const parseInteractBody = (body: Record<string, unknown>, overrideScrapeId?: string): Parameters<BrowserUsableEngine['interact']>[0] => ({
+    url: typeof body.url === 'string' ? body.url : undefined,
+    scrapeId: overrideScrapeId ?? (typeof body.scrapeId === 'string' ? body.scrapeId : undefined),
+    prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+    code: typeof body.code === 'string' ? body.code : undefined,
+    actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
+    profile: typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : undefined,
+    allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
+    prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
+    secrets: body.secrets && typeof body.secrets === 'object' ? (body.secrets as never) : undefined,
+    tabAction:
+      body.tabAction === 'list' || body.tabAction === 'new' || body.tabAction === 'switch' || body.tabAction === 'close'
+        ? body.tabAction
+        : undefined,
+    tabId: typeof body.tabId === 'string' ? body.tabId : undefined,
+    stateFormat:
+      body.stateFormat === 'ax' || body.stateFormat === 'markdown' || body.stateFormat === 'both'
+        ? body.stateFormat
+        : undefined,
+  });
+
   app.post('/v2/interact', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
-    const res = await engine.interact({
-      url: typeof body.url === 'string' ? body.url : undefined,
-      scrapeId: typeof body.scrapeId === 'string' ? body.scrapeId : undefined,
-      prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
-      code: typeof body.code === 'string' ? body.code : undefined,
-      actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
-    });
+    const res = await engine.interact(parseInteractBody(body));
     return c.json(res, res.success ? 200 : 400);
   });
 
   app.post('/v2/scrape/:scrapeId/interact', async (c) => {
     const scrapeId = c.req.param('scrapeId');
     const body = (await c.req.json()) as Record<string, unknown>;
-    const res = await engine.interact({
-      scrapeId,
-      prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
-      code: typeof body.code === 'string' ? body.code : undefined,
-      actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
-    });
+    const res = await engine.interact(parseInteractBody(body, scrapeId));
     return c.json(res, res.success ? 200 : 400);
   });
 
   app.get('/v2/scrape/:scrapeId/interact', (c) => {
-    const state = engine.interactor.getState(c.req.param('scrapeId'));
+    const state = engine.getInteractState(c.req.param('scrapeId'));
     if (!state) return c.json({ success: false, error: 'Session not found' }, 404);
     return c.json({ success: true, session: state });
   });
@@ -229,6 +256,14 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     const scrapeId = c.req.param('scrapeId');
     const ok = engine.stopInteract(scrapeId);
     return c.json({ success: ok, scrapeId });
+  });
+
+  // ---------------- BROWSER PROFILES ----------------
+  app.get('/v2/profiles', (c) => c.json({ success: true, profiles: engine.listProfiles() }));
+  app.delete('/v2/profiles/:name', (c) => {
+    const name = c.req.param('name');
+    const ok = engine.deleteProfile(name);
+    return c.json({ success: ok, name }, ok ? 200 : 404);
   });
 
   // ---------------- BATCH SCRAPE ----------------
@@ -284,6 +319,8 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       includePaths: Array.isArray(body.includePaths) ? body.includePaths.map(String) : undefined,
       excludePaths: Array.isArray(body.excludePaths) ? body.excludePaths.map(String) : undefined,
       maxDepth: typeof body.maxDepth === 'number' ? body.maxDepth : undefined,
+      allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
+      prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
     });
     return c.json(res, res.success ? 200 : 400);
   };
@@ -314,6 +351,8 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       respectRobotsTxt: typeof body.respectRobotsTxt === 'boolean' ? body.respectRobotsTxt : undefined,
       webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
       scrapeOptions: body.scrapeOptions as Record<string, unknown> | undefined,
+      allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
+      prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
     });
     const base = new URL(c.req.url).origin;
     return c.json({ success: true, id: job.id, url: `${base}/v2/crawl/${job.id}` });
@@ -472,6 +511,8 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       maxPages: typeof body.maxPages === 'number' ? body.maxPages : undefined,
       effort: (body.effort as 'low' | 'medium' | 'high' | undefined) ?? 'medium',
       categories: Array.isArray(body.categories) ? (body.categories as SearchCategory[]) : undefined,
+      allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
+      prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
     };
     if (body.wait === true) {
       const job = await engine.runAgent(opts);

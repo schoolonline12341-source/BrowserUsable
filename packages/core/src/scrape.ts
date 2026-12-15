@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import { buildIndexedState } from './ax.js';
 import { detectBrowser, looksLikeJsShell, renderWithBrowser } from './browser.js';
+import { renderWithRawCdp } from './cdp.js';
+import { assertUrlAllowedByPolicy } from './domains.js';
 import { extractStructuredData } from './extract.js';
 import { SmartFetcher } from './fetcher.js';
 import {
@@ -52,6 +55,10 @@ export class ScraperService {
     let targetUrl: string;
     try {
       targetUrl = normalizeUrl(options.url);
+      assertUrlAllowedByPolicy(targetUrl, {
+        allowedDomains: options.allowedDomains,
+        prohibitedDomains: options.prohibitedDomains,
+      });
     } catch (err) {
       const msg = (err as Error).message;
       this.recordUsage('scrape', options.url, 'error', Date.now() - start, 0, 0, false);
@@ -126,32 +133,51 @@ export class ScraperService {
 
     const wantScreenshot = formats.includes('screenshot');
     const useBrowserMode = options.useBrowser ?? 'auto';
-    const browserInfo = useBrowserMode === 'never' ? { available: false, note: '' } : await detectBrowser(this.config.chromePath);
+    const browserInfo =
+      useBrowserMode === 'never'
+        ? { available: false, note: '' }
+        : await detectBrowser(this.config.chromePath, false, this.config.cdpUrl);
     const shouldTryBrowserFirst =
-      (useBrowserMode === 'always' || wantScreenshot || hasActions) &&
-      browserInfo.available &&
-      browserInfo.kind === 'playwright';
+      (useBrowserMode === 'always' || wantScreenshot || hasActions) && browserInfo.available;
 
     try {
       if (shouldTryBrowserFirst) {
-        const rendered = await renderWithBrowser({
-          url: targetUrl,
-          chromePath: this.config.chromePath,
-          timeoutMs: options.timeout ?? this.config.defaultTimeoutMs,
-          waitFor: options.waitFor,
-          userAgent: options.userAgent ?? this.config.defaultUserAgent,
-          headers: options.headers,
-          actions: options.actions,
-          wantScreenshot,
-          mobile: options.mobile,
-        });
-        if (rendered) {
-          rawHtml = rendered.html;
-          finalUrl = rendered.url;
-          statusCode = rendered.statusCode;
-          screenshot = rendered.screenshotBase64;
-          engine = 'browser';
-          rawBytes = Buffer.byteLength(rawHtml, 'utf8');
+        if (browserInfo.kind === 'playwright') {
+          const rendered = await renderWithBrowser({
+            url: targetUrl,
+            chromePath: this.config.chromePath,
+            timeoutMs: options.timeout ?? this.config.defaultTimeoutMs,
+            waitFor: options.waitFor,
+            userAgent: options.userAgent ?? this.config.defaultUserAgent,
+            headers: options.headers,
+            actions: options.actions,
+            wantScreenshot,
+            mobile: options.mobile,
+          });
+          if (rendered) {
+            rawHtml = rendered.html;
+            finalUrl = rendered.url;
+            statusCode = rendered.statusCode;
+            screenshot = rendered.screenshotBase64;
+            engine = 'browser';
+            rawBytes = Buffer.byteLength(rawHtml, 'utf8');
+          }
+        } else if (browserInfo.kind === 'cdp') {
+          const rendered = await renderWithRawCdp({
+            url: targetUrl,
+            cdpUrl: browserInfo.cdpUrl,
+            executablePath: browserInfo.executablePath,
+            waitFor: options.waitFor,
+            wantScreenshot,
+          });
+          if (rendered) {
+            rawHtml = rendered.html;
+            finalUrl = rendered.url;
+            statusCode = rendered.statusCode;
+            screenshot = rendered.screenshotBase64;
+            engine = 'cdp';
+            rawBytes = Buffer.byteLength(rawHtml, 'utf8');
+          }
         }
       }
 
@@ -215,30 +241,47 @@ export class ScraperService {
 
         rawHtml = fetched.text;
 
-        // Auto-upgrade to Playwright if response looks like an empty JS shell
+        // Auto-upgrade to Playwright or raw CDP if response looks like an empty JS shell
         if (
           useBrowserMode !== 'never' &&
           browserInfo.available &&
-          browserInfo.kind === 'playwright' &&
           looksLikeJsShell(rawHtml)
         ) {
-          const rendered = await renderWithBrowser({
-            url: targetUrl,
-            chromePath: this.config.chromePath,
-            timeoutMs: options.timeout ?? this.config.defaultTimeoutMs,
-            waitFor: options.waitFor ?? 400,
-            userAgent: options.userAgent ?? this.config.defaultUserAgent,
-            headers: options.headers,
-            wantScreenshot,
-            mobile: options.mobile,
-          });
-          if (rendered) {
-            rawHtml = rendered.html;
-            finalUrl = rendered.url;
-            statusCode = rendered.statusCode;
-            screenshot = rendered.screenshotBase64;
-            engine = 'browser';
-            rawBytes = Buffer.byteLength(rawHtml, 'utf8');
+          if (browserInfo.kind === 'playwright') {
+            const rendered = await renderWithBrowser({
+              url: targetUrl,
+              chromePath: this.config.chromePath,
+              timeoutMs: options.timeout ?? this.config.defaultTimeoutMs,
+              waitFor: options.waitFor ?? 400,
+              userAgent: options.userAgent ?? this.config.defaultUserAgent,
+              headers: options.headers,
+              wantScreenshot,
+              mobile: options.mobile,
+            });
+            if (rendered) {
+              rawHtml = rendered.html;
+              finalUrl = rendered.url;
+              statusCode = rendered.statusCode;
+              screenshot = rendered.screenshotBase64;
+              engine = 'browser';
+              rawBytes = Buffer.byteLength(rawHtml, 'utf8');
+            }
+          } else if (browserInfo.kind === 'cdp') {
+            const rendered = await renderWithRawCdp({
+              url: targetUrl,
+              cdpUrl: browserInfo.cdpUrl,
+              executablePath: browserInfo.executablePath,
+              waitFor: options.waitFor ?? 400,
+              wantScreenshot,
+            });
+            if (rendered) {
+              rawHtml = rendered.html;
+              finalUrl = rendered.url;
+              statusCode = rendered.statusCode;
+              screenshot = rendered.screenshotBase64;
+              engine = 'cdp';
+              rawBytes = Buffer.byteLength(rawHtml, 'utf8');
+            }
           }
         } else if (looksLikeJsShell(rawHtml) && !browserInfo.available) {
           warnings.push(
@@ -325,6 +368,20 @@ export class ScraperService {
     if (formats.includes('images')) result.images = converted.images;
     if (formats.includes('summary')) result.summary = converted.summary;
     if (formats.includes('branding')) result.branding = extractBranding(rawHtml, finalUrl);
+    if (formats.includes('ax')) {
+      const axState = buildIndexedState(rawHtml, finalUrl, { includeContextText: true });
+      result.ax = axState.text;
+      result.axElements = axState.elements.map((e) => ({
+        index: e.index,
+        role: e.role,
+        tag: e.tag,
+        text: e.text,
+        selector: e.selector,
+        href: e.href,
+        name: e.name,
+        type: e.type,
+      }));
+    }
     if (formats.includes('screenshot') && screenshot) result.screenshot = screenshot;
 
     const extractCfg = options.extract ?? options.jsonOptions;

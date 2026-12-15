@@ -11,7 +11,11 @@ import {
   assertSafeLocalFilePath,
   assertSafeUrl,
   isAllowedByRobots,
+  isUrlAllowedByPolicy,
+  matchesDomainPattern,
   parseRobotsTxt,
+  redactSecrets,
+  resolveScopedSecret,
   simHash64,
   hammingDistanceHex64,
 } from '../packages/core/dist/index.js';
@@ -35,6 +39,41 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
       if (pathname === '/robots.txt') {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(`User-agent: *\nDisallow: /private/\nAllow: /private/public-doc\nSitemap: ${fixtureUrl}/sitemap.xml\n`);
+        return;
+      }
+
+      if (pathname === '/llms.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`# BrowserUsable Docs\n- [Getting Started](${fixtureUrl}/docs/getting-started) - Install guide\n- [Pricing](${fixtureUrl}/docs/pricing) - Always $0\n- [Secret Guide](${fixtureUrl}/article) - Architecture\n`);
+        return;
+      }
+
+      if (pathname === '/login' && req.method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html',
+          'Set-Cookie': 'bu_profile_tok=persisted99; Path=/',
+        });
+        res.end(`<html><head><title>Login</title></head><body><main><h1>Sign In</h1>
+          <form action="/login-echo" method="POST">
+            <input type="text" name="username" id="user" placeholder="Username" />
+            <input type="password" name="password" id="pass" placeholder="Password" />
+            <button type="submit">Sign In</button>
+          </form>
+        </main></body></html>`);
+        return;
+      }
+
+      if (pathname === '/login-echo' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const params = new URLSearchParams(body);
+          const u = params.get('username') ?? '';
+          const p = params.get('password') ?? '';
+          const cookie = req.headers.cookie ?? '';
+          res.writeHead(200, { 'Content-Type': 'text/html' });
+          res.end(`<html><head><title>Dashboard</title></head><body><main><h1>Welcome ${u}</h1><p>EchoedSecret: ${p}</p><p>Cookie: ${cookie}</p></main></body></html>`);
+        });
         return;
       }
 
@@ -498,13 +537,13 @@ describe('REST API & JS SDK (including Firecrawl drop-in alias)', () => {
 });
 
 describe('MCP Server (Streamable HTTP & stdio)', () => {
-  it('lists all 33 tools, reads resources/prompts, and calls tools over Streamable HTTP', async () => {
+  it('lists all 34 tools, reads resources/prompts, and calls tools over Streamable HTTP', async () => {
     const transport = new StreamableHTTPClientTransport(new URL(`${apiUrl}/mcp`));
     const client = new Client({ name: 'vitest-http', version: '1.0.0' });
     await client.connect(transport);
     try {
       const { tools } = await client.listTools();
-      expect(tools.length).toBe(33);
+      expect(tools.length).toBe(34);
       const names = tools.map((t) => t.name);
       expect(names).toContain('firecrawl_scrape');
       expect(names).toContain('firecrawl_batch_scrape');
@@ -513,9 +552,15 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
       expect(names).toContain('firecrawl_search');
       expect(names).toContain('firecrawl_parse');
       expect(names).toContain('firecrawl_interact');
+      expect(names).toContain('firecrawl_browser_state');
       expect(names).toContain('firecrawl_agent');
       expect(names).toContain('firecrawl_monitor_create');
       expect(names).toContain('firecrawl_research_lookup_protein');
+
+      const axResp = await client.callTool({ name: 'firecrawl_browser_state', arguments: { url: `${fixtureUrl}/form` } });
+      const axText = (axResp.content as Array<{ text: string }>)[0].text;
+      expect(axText).toContain('[1]');
+      expect(axText).toContain('See Pricing');
 
       const scraped = await client.callTool({ name: 'firecrawl_scrape', arguments: { url: `${fixtureUrl}/docs/pricing` } });
       const text = (scraped.content as Array<{ text: string }>)[0].text;
@@ -551,7 +596,7 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
     await client.connect(transport);
     try {
       const { tools } = await client.listTools();
-      expect(tools.length).toBe(33);
+      expect(tools.length).toBe(34);
       const mapRes = await client.callTool({ name: 'firecrawl_map', arguments: { url: `${fixtureUrl}/docs/getting-started` } });
       const parsed = JSON.parse((mapRes.content as Array<{ text: string }>)[0].text);
       expect(parsed.success).toBe(true);
@@ -560,6 +605,182 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
       await client.close();
       fs.rmSync(stdioDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Phase 2: browser-use Upgrades', () => {
+  it('enforces allowedDomains / prohibitedDomains pattern grammar and secret scoping/redaction', () => {
+    expect(matchesDomainPattern('https://www.example.com/docs', 'example.com')).toBe(true);
+    expect(matchesDomainPattern('https://sub.example.com/docs', '*.example.com')).toBe(true);
+    expect(matchesDomainPattern('https://sub.example.com/docs', 'example.com', 'allow')).toBe(false);
+    expect(matchesDomainPattern('https://sub.example.com/docs', 'example.com', 'prohibit')).toBe(true);
+    expect(matchesDomainPattern('http://localhost:8080/api', 'localhost:8080')).toBe(true);
+    expect(matchesDomainPattern('http://localhost:9090/api', 'localhost:8080')).toBe(false);
+    expect(matchesDomainPattern('https://example.com/docs/intro', 'https://example.com/docs')).toBe(true);
+    expect(matchesDomainPattern('https://example.com/blog', 'https://example.com/docs')).toBe(false);
+
+    expect(isUrlAllowedByPolicy('https://github.com/firecrawl', { allowedDomains: ['github.com'] })).toBe(true);
+    expect(isUrlAllowedByPolicy('https://evil.test/x', { allowedDomains: ['github.com'] })).toBe(false);
+    expect(isUrlAllowedByPolicy('https://ads.example.com/x', { prohibitedDomains: ['ads.example.com'] })).toBe(false);
+
+    const vault = { 'https://app.example.com': { password: 'SuperSecretPassword!42' } };
+    expect(resolveScopedSecret(vault, 'password', 'https://app.example.com/login')).toBe('SuperSecretPassword!42');
+    expect(resolveScopedSecret(vault, 'password', 'https://phishing.example.org/login')).toBeNull();
+    expect(redactSecrets('leaked SuperSecretPassword!42 here', vault)).toBe('leaked <secret:password> here');
+  });
+
+  it('returns compact indexed AX format, discovers /llms.txt, and blocks disallowed domains in scrape/crawl', async () => {
+    const axDoc = await apiHandle.engine.scrape({ url: `${fixtureUrl}/form`, formats: ['ax'] });
+    expect(axDoc.success).toBe(true);
+    expect(axDoc.ax).toContain('[1] textbox "Search term"');
+    expect(axDoc.ax).toContain('[2] button "Go" submits POST /form-result');
+    expect(axDoc.axElements?.length).toBeGreaterThanOrEqual(2);
+
+    const blocked = await apiHandle.engine.scrape({
+      url: `${fixtureUrl}/article`,
+      allowedDomains: ['only-this-domain.invalid'],
+    });
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toContain('domain policy');
+
+    const mapRes = await apiHandle.engine.map({ url: `${fixtureUrl}/docs/getting-started` });
+    expect(mapRes.success).toBe(true);
+    expect(mapRes.llmsTxtUrl).toBe(`${fixtureUrl}/llms.txt`);
+    expect(mapRes.sources.llmsTxt).toBeGreaterThanOrEqual(1);
+    expect(mapRes.links.some((l) => l.source === 'llms.txt')).toBe(true);
+  });
+
+  it('supports multi-tab interact, indexed [N] click/fill, stateDiff, actionLog, secrets redaction, and persistent cookie profiles', async () => {
+    const secret = 'UltraSecretToken987!';
+    const hostPort = new URL(fixtureUrl).host;
+
+    const s1 = await apiHandle.engine.interact({
+      url: `${fixtureUrl}/login`,
+      profile: 'qa-bot',
+      allowedDomains: [hostPort],
+    });
+    expect(s1.success).toBe(true);
+    expect(s1.profile).toBe('qa-bot');
+    expect(s1.tabs?.length).toBe(1);
+    expect(s1.axState).toContain('[1]');
+
+    const userEl = s1.interactiveElements?.find((e) => e.name === 'username');
+    const passEl = s1.interactiveElements?.find((e) => e.name === 'password');
+    const submitEl = s1.interactiveElements?.find((e) => e.role === 'button');
+    expect(userEl && passEl && submitEl).toBeTruthy();
+
+    // Domain-scoped secret works on matching hostPort and is completely redacted everywhere!
+    const s2 = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      secrets: { [hostPort]: { password: secret } },
+      actions: [
+        { type: 'fill', index: userEl!.index, text: 'ada' },
+        { type: 'fill_secret', index: passEl!.index, secretKey: 'password' },
+        { type: 'click', index: submitEl!.index },
+      ],
+    });
+    expect(s2.success).toBe(true);
+    expect(s2.markdown).toContain('Welcome ada');
+    expect(s2.markdown).toContain('<secret:password>');
+    expect(JSON.stringify(s2)).not.toContain(secret);
+    expect(s2.stateDiff?.urlChanged).toBe(true);
+    expect(s2.actionLog?.length).toBe(3);
+
+    // Scoped secret refused on wrong domain
+    const sRefused = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      secrets: { 'https://different.example.com': { password: secret } },
+      actions: [{ type: 'fill_secret', index: 1, secretKey: 'password' }],
+    });
+    expect(sRefused.warnings?.some((w) => w.includes('not authorized'))).toBe(true);
+
+    // Multi-tab lifecycle: open tab-2, switch back to tab-1, close tab-2
+    const sTab = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      tabAction: 'new',
+      url: `${fixtureUrl}/docs/pricing`,
+    });
+    expect(sTab.tabs?.length).toBe(2);
+    expect(sTab.activeTabId).toBe('tab-2');
+    expect(sTab.markdown).toContain('100% free');
+
+    // Domain policy rejects disallowed new tab navigation
+    const sBlocked = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      actions: [{ type: 'navigate', url: 'https://blocked.example.org/' }],
+    });
+    expect(sBlocked.warnings?.some((w) => w.includes('domain policy'))).toBe(true);
+
+    const sSwitched = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      tabAction: 'switch',
+      tabId: 'tab-1',
+    });
+    expect(sSwitched.activeTabId).toBe('tab-1');
+
+    const sClosed = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      tabAction: 'close',
+      tabId: 'tab-2',
+    });
+    expect(sClosed.tabs?.length).toBe(1);
+    expect(apiHandle.engine.stopInteract(s1.scrapeId)).toBe(true);
+
+    // Cookie profile survived session stop and is visible via REST /v2/profiles!
+    const profRes = await (await fetch(`${apiUrl}/v2/profiles`)).json() as {
+      profiles: Array<{ name: string; cookies: Record<string, string> }>;
+    };
+    const qa = profRes.profiles.find((p) => p.name === 'qa-bot');
+    expect(qa?.cookies.bu_profile_tok).toBe('persisted99');
+
+    // Reusing profile in a brand-new session carries cookies automatically
+    const sReused = await apiHandle.engine.interact({ url: `${fixtureUrl}/form`, profile: 'qa-bot' });
+    const sPost = await apiHandle.engine.interact({
+      scrapeId: sReused.scrapeId,
+      actions: [
+        { type: 'fill', selector: '#q', text: 'cookies' },
+        { type: 'submit', selector: 'form' },
+      ],
+    });
+    expect(sPost.markdown).toContain('bu_profile_tok=persisted99');
+    apiHandle.engine.stopInteract(sReused.scrapeId);
+    expect((await fetch(`${apiUrl}/v2/profiles/qa-bot`, { method: 'DELETE' })).status).toBe(200);
+  });
+
+  it('rejects oversized JSON bodies with 413', async () => {
+    const res = await fetch(`${apiUrl}/v2/scrape`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': String(6 * 1024 * 1024),
+      },
+      body: '{}',
+    }).catch(() => null);
+    // Node's undici refuses mismatched Content-Length locally; verify via raw http.request
+    const statusCode = await new Promise<number>((resolve, reject) => {
+      const u = new URL(`${apiUrl}/v2/scrape`);
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Content-Length': String(6 * 1024 * 1024) },
+        },
+        (r) => {
+          resolve(r.statusCode ?? 0);
+          r.resume();
+          req.destroy();
+        }
+      );
+      req.on('error', (err) => {
+        if (err.message.includes('ECONNRESET')) return;
+        reject(err);
+      });
+      req.write('{"url":"https://example.com"}');
+    });
+    void res;
+    expect(statusCode).toBe(413);
   });
 });
 

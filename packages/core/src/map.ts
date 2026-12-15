@@ -1,6 +1,7 @@
 import zlib from 'node:zlib';
 import * as cheerio from 'cheerio';
 import { XMLParser } from 'fast-xml-parser';
+import { isUrlAllowedByPolicy } from './domains.js';
 import { SmartFetcher } from './fetcher.js';
 import { resolveAbsUrl } from './markdown.js';
 import { RobotsCache } from './robots.js';
@@ -154,6 +155,7 @@ export class MapperService {
       try {
         const norm = sanitizeUrlForPattern(candidate, ignoreQuery);
         if (!this.isSameScope(norm, baseHost, baseRoot, includeSubdomains)) return;
+        if (!isUrlAllowedByPolicy(norm, { allowedDomains: options.allowedDomains, prohibitedDomains: options.prohibitedDomains })) return;
         if (!matchesPathFilters(norm, options.includePaths, options.excludePaths)) return;
         const existing = rawFound.get(norm);
         if (!existing || (!existing.title && entry.title)) {
@@ -163,6 +165,35 @@ export class MapperService {
         // invalid url
       }
     };
+
+    // 0. Auto-discover /llms.txt & /llms-full.txt (AI-friendly site indexes)
+    let llmsTxtUrl: string | undefined;
+    let llmsFullTxtUrl: string | undefined;
+    if (!options.sitemapOnly) {
+      for (const path of ['/llms.txt', '/llms-full.txt']) {
+        const candidateUrl = `${origin}${path}`;
+        try {
+          const r = await this.fetcher.fetch(candidateUrl, { timeoutMs: 4000, retries: 0, skipRateLimit: true });
+          if (r.statusCode === 200 && r.text.length > 20 && !r.contentType.toLowerCase().includes('html')) {
+            if (path === '/llms.txt') llmsTxtUrl = r.finalUrl;
+            else llmsFullTxtUrl = r.finalUrl;
+            // Parse markdown links: - [Title](https://...) : optional description
+            const linkRe = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)(?:\s*[-–:]\s*([^\n]+))?/g;
+            let m: RegExpExecArray | null;
+            while ((m = linkRe.exec(r.text)) !== null) {
+              addCandidate(m[2], {
+                url: m[2],
+                title: m[1].trim().slice(0, 120),
+                description: m[3]?.trim().slice(0, 200),
+                source: 'llms.txt',
+              });
+            }
+          }
+        } catch {
+          // optional discovery; ignore missing llms.txt
+        }
+      }
+    }
 
     // 1. Discover via robots.txt & sitemap.xml
     const sitemapCandidates = new Set<string>();
@@ -256,6 +287,7 @@ export class MapperService {
       sitemap: sliced.filter((l) => l.source === 'sitemap').length,
       feed: sliced.filter((l) => l.source === 'feed').length,
       html: sliced.filter((l) => l.source === 'html' || l.source === 'seed').length,
+      llmsTxt: sliced.filter((l) => l.source === 'llms.txt').length,
     };
 
     const durationMs = Date.now() - start;
@@ -278,6 +310,8 @@ export class MapperService {
       links: sliced,
       total: sliced.length,
       sources,
+      llmsTxtUrl,
+      llmsFullTxtUrl,
       durationMs,
       warnings: warnings.length > 0 ? warnings : undefined,
     };

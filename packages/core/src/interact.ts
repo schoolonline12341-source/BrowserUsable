@@ -1,25 +1,51 @@
 import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
+import { buildIndexedState, diffIndexedStates, type IndexedElement, type IndexedPageState } from './ax.js';
+import {
+  assertUrlAllowedByPolicy,
+  redactSecrets,
+  resolveScopedSecret,
+  type DomainPolicy,
+  type SecretVault,
+} from './domains.js';
 import { SmartFetcher, parseSetCookies } from './fetcher.js';
 import { convertHtmlToDocument, resolveAbsUrl } from './markdown.js';
 import { normalizeUrl } from './security.js';
 import type { BrowserUsableStore } from './store.js';
 import type {
+  ActionTraceEntry,
+  BrowserProfile,
   BrowserUsableConfig,
   InteractRequest,
   InteractResult,
   InteractSessionState,
+  InteractTabSummary,
   ScrapeAction,
 } from './types.js';
 
-interface LiveVirtualPage {
-  state: InteractSessionState;
+interface LiveTab {
+  id: string;
+  url: string;
+  title?: string;
   html: string;
   lastMarkdown: string;
+  indexedState?: IndexedPageState;
+  history: string[];
+  historyIndex: number;
 }
 
+interface LiveVirtualSession {
+  state: InteractSessionState;
+  tabs: Map<string, LiveTab>;
+  activeTabId: string;
+  actionLog: ActionTraceEntry[];
+  tabCounter: number;
+}
+
+const SECRET_TOKEN_RE = /<secret:([a-zA-Z0-9_.-]+)>/g;
+
 export class InteractService {
-  private sessions = new Map<string, LiveVirtualPage>();
+  private sessions = new Map<string, LiveVirtualSession>();
 
   constructor(
     private readonly config: BrowserUsableConfig,
@@ -27,77 +53,62 @@ export class InteractService {
     private readonly store: BrowserUsableStore
   ) {}
 
-  private extractFormsAndElements(html: string, baseUrl: string): {
-    forms: NonNullable<InteractResult['forms']>;
-    interactiveElements: NonNullable<InteractResult['interactiveElements']>;
-  } {
-    const $ = cheerio.load(html);
-    const forms: NonNullable<InteractResult['forms']> = [];
-    $('form').each((idx, f) => {
-      const actionRaw = $(f).attr('action') || baseUrl;
-      const action = resolveAbsUrl(actionRaw, baseUrl) ?? baseUrl;
-      const method = ($(f).attr('method') || 'GET').toUpperCase();
-      const fields: NonNullable<InteractResult['forms']>[number]['fields'] = [];
-      $(f)
-        .find('input, select, textarea')
-        .each((_, inp) => {
-          const name = $(inp).attr('name');
-          if (!name) return;
-          fields.push({
-            name,
-            type: ($(inp).attr('type') || inp.tagName.toLowerCase()).toLowerCase(),
-            value: $(inp).attr('value'),
-            placeholder: $(inp).attr('placeholder'),
-          });
-        });
-      forms.push({
-        id: $(f).attr('id'),
-        name: $(f).attr('name') || `form-${idx}`,
-        action,
-        method,
-        fields,
-      });
-    });
+  private persistSession(session: LiveVirtualSession): void {
+    const activeTab = session.tabs.get(session.activeTabId);
+    session.state.activeTabId = session.activeTabId;
+    session.state.url = activeTab?.url ?? session.state.url;
+    session.state.title = activeTab?.title ?? session.state.title;
+    session.state.history = activeTab?.history ?? session.state.history;
+    session.state.historyIndex = activeTab?.historyIndex ?? session.state.historyIndex;
+    session.state.tabs = [...session.tabs.values()].map((t) => ({
+      id: t.id,
+      url: t.url,
+      title: t.title,
+      history: t.history.slice(-20),
+      historyIndex: Math.min(t.historyIndex, 19),
+    }));
+    session.state.actionLog = session.actionLog.slice(-100);
+    session.state.updatedAt = new Date().toISOString();
+    this.store.saveSession(session.state);
 
-    const interactiveElements: NonNullable<InteractResult['interactiveElements']> = [];
-    $('a[href], button, input[type="submit"], input[type="text"], input[type="search"], input[type="email"]').each((i, el) => {
-      if (interactiveElements.length >= 60) return;
-      const tag = el.tagName.toLowerCase();
-      const id = $(el).attr('id');
-      const name = $(el).attr('name');
-      const text = (
-        $(el).text().replace(/\s+/g, ' ').trim() ||
-        $(el).attr('aria-label') ||
-        $(el).attr('placeholder') ||
-        $(el).attr('value') ||
-        ''
-      ).slice(0, 80);
-      const href = tag === 'a' ? resolveAbsUrl($(el).attr('href'), baseUrl) : undefined;
-      const selector = id
-        ? `#${id}`
-        : name
-        ? `${tag}[name="${name}"]`
-        : href
-        ? `a[href="${$(el).attr('href')}"]`
-        : `${tag}:nth-of-type(${i + 1})`;
-      interactiveElements.push({
-        index: interactiveElements.length + 1,
-        tag,
-        text,
-        href,
-        selector,
-        type: $(el).attr('type'),
-      });
-    });
-
-    return { forms, interactiveElements };
+    if (session.state.profile) {
+      const existing = this.store.getProfile(session.state.profile);
+      const profile: BrowserProfile = {
+        name: session.state.profile,
+        cookies: { ...session.state.cookies },
+        lastUrl: session.state.url,
+        createdAt: existing?.createdAt ?? session.state.updatedAt,
+        updatedAt: session.state.updatedAt,
+      };
+      this.store.saveProfile(profile);
+    }
   }
 
-  private async loadUrlIntoSession(
-    session: LiveVirtualPage,
+  private getTabSummaries(session: LiveVirtualSession): InteractTabSummary[] {
+    return [...session.tabs.values()].map((t) => ({
+      id: t.id,
+      url: t.url,
+      title: t.title,
+      active: t.id === session.activeTabId,
+    }));
+  }
+
+  private getPolicy(session: LiveVirtualSession, req: InteractRequest): DomainPolicy {
+    return {
+      allowedDomains: req.allowedDomains ?? session.state.allowedDomains,
+      prohibitedDomains: req.prohibitedDomains ?? session.state.prohibitedDomains,
+    };
+  }
+
+  private async loadUrlIntoTab(
+    session: LiveVirtualSession,
+    tab: LiveTab,
     rawUrl: string,
+    policy: DomainPolicy,
     opts: { method?: string; body?: URLSearchParams; pushHistory?: boolean } = {}
   ): Promise<void> {
+    assertUrlAllowedByPolicy(rawUrl, policy);
+
     const res = await this.fetcher.fetch(rawUrl, {
       method: opts.method ?? 'GET',
       body: opts.body,
@@ -105,23 +116,29 @@ export class InteractService {
       timeoutMs: this.config.defaultTimeoutMs,
       headers: opts.method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : undefined,
     });
+
+    // Re-check final URL after redirects so redirects cannot escape domain allow/prohibit policy
+    assertUrlAllowedByPolicy(res.finalUrl, policy);
+
     session.state.cookies = parseSetCookies(res.setCookies, session.state.cookies);
-    session.state.url = res.finalUrl;
-    session.html = res.text;
+    tab.url = res.finalUrl;
+    tab.html = res.text;
+
     const conv = convertHtmlToDocument(res.text, res.finalUrl, { onlyMainContent: true });
-    session.state.title = conv.metadata.title;
-    session.lastMarkdown = conv.markdown;
+    tab.title = conv.metadata.title;
+    tab.lastMarkdown = conv.markdown;
+    tab.indexedState = buildIndexedState(res.text, res.finalUrl, { includeContextText: true });
 
     if (opts.pushHistory !== false) {
-      session.state.history = session.state.history.slice(0, session.state.historyIndex + 1);
-      session.state.history.push(res.finalUrl);
-      session.state.historyIndex = session.state.history.length - 1;
+      tab.history = tab.history.slice(0, tab.historyIndex + 1);
+      tab.history.push(res.finalUrl);
+      tab.historyIndex = tab.history.length - 1;
     }
-    session.state.updatedAt = new Date().toISOString();
-    this.store.saveSession(session.state);
+
+    this.persistSession(session);
   }
 
-  private promptToActions(prompt: string, session: LiveVirtualPage): ScrapeAction[] {
+  private promptToActions(prompt: string, tab: LiveTab): ScrapeAction[] {
     const p = prompt.trim();
     const actions: ScrapeAction[] = [];
 
@@ -131,23 +148,44 @@ export class InteractService {
       return actions;
     }
     if (/^(?:go\s+)?back$/i.test(p)) {
-      if (session.state.historyIndex > 0) {
-        const target = session.state.history[session.state.historyIndex - 1];
-        actions.push({ type: 'navigate', url: target });
+      if (tab.historyIndex > 0) {
+        actions.push({ type: 'navigate', url: tab.history[tab.historyIndex - 1] });
       }
+      return actions;
+    }
+
+    // Direct indexed actions: "click 3", "click [3]", "fill 2 with hello"
+    const clickIdxMatch = p.match(/^(?:click|press|open)\s+\[?(\d+)\]?$/i);
+    if (clickIdxMatch) {
+      actions.push({ type: 'click', index: Number(clickIdxMatch[1]) });
+      return actions;
+    }
+    const fillIdxMatch = p.match(/^(?:fill|type|enter)\s+\[?(\d+)\]?\s+(?:with\s+)?["']?([^"'\n]+)["']?$/i);
+    if (fillIdxMatch) {
+      actions.push({ type: 'fill', index: Number(fillIdxMatch[1]), text: fillIdxMatch[2].trim() });
       return actions;
     }
 
     const searchMatch = p.match(/search\s+(?:for\s+)?["']?([^"'\n]+)["']?/i);
     if (searchMatch) {
       const q = searchMatch[1].trim();
-      const $ = cheerio.load(session.html);
-      const input = $('input[type="search"], input[name*="q" i], input[name*="search" i], input[type="text"]').first();
-      const name = input.attr('name');
-      const id = input.attr('id');
-      if (id || name) {
-        actions.push({ type: 'fill', selector: id ? `#${id}` : `input[name="${name}"]`, text: q });
-        actions.push({ type: 'submit', selector: 'form' });
+      const inputEl = tab.indexedState?.elements.find(
+        (e) =>
+          e.role === 'searchbox' ||
+          (e.role === 'textbox' && /q|search|query/i.test(`${e.name ?? ''} ${e.placeholder ?? ''}`))
+      );
+      if (inputEl) {
+        actions.push({ type: 'fill', index: inputEl.index, text: q });
+        actions.push({ type: 'submit', index: inputEl.index });
+      } else {
+        const $ = cheerio.load(tab.html);
+        const input = $('input[type="search"], input[name*="q" i], input[name*="search" i], input[type="text"]').first();
+        const name = input.attr('name');
+        const id = input.attr('id');
+        if (id || name) {
+          actions.push({ type: 'fill', selector: id ? `#${id}` : `input[name="${name}"]`, text: q });
+          actions.push({ type: 'submit', selector: 'form' });
+        }
       }
       return actions;
     }
@@ -161,23 +199,16 @@ export class InteractService {
     const clickMatch = p.match(/click\s+(?:on\s+)?(?:the\s+)?["']?([^"'\n]+)["']?/i);
     if (clickMatch) {
       const target = clickMatch[1].trim();
-      // If it looks like a CSS selector, use directly; otherwise match link/button text
       if (/^[#.[]/.test(target)) {
         actions.push({ type: 'click', selector: target });
       } else {
-        const $ = cheerio.load(session.html);
         const lower = target.toLowerCase();
-        let foundSel: string | undefined;
-        $('a[href], button, input[type="submit"]').each((_, el) => {
-          if (foundSel) return;
-          const label = ($(el).text() || $(el).attr('value') || $(el).attr('aria-label') || '').toLowerCase().trim();
-          if (label === lower || label.includes(lower)) {
-            const href = $(el).attr('href');
-            const id = $(el).attr('id');
-            foundSel = id ? `#${id}` : href ? `a[href="${href}"]` : $(el).prop('tagName')?.toLowerCase();
-          }
-        });
-        if (foundSel) actions.push({ type: 'click', selector: foundSel });
+        const elMatch = tab.indexedState?.elements.find(
+          (e) => e.text.toLowerCase() === lower || e.text.toLowerCase().includes(lower)
+        );
+        if (elMatch) {
+          actions.push({ type: 'click', index: elMatch.index });
+        }
       }
       return actions;
     }
@@ -185,16 +216,96 @@ export class InteractService {
     return actions;
   }
 
+  private resolveElement(tab: LiveTab, action: ScrapeAction): IndexedElement | undefined {
+    if (action.index !== undefined && tab.indexedState) {
+      return tab.indexedState.elements.find((e) => e.index === action.index);
+    }
+    if (action.selector && tab.indexedState) {
+      return tab.indexedState.elements.find((e) => e.selector === action.selector);
+    }
+    return undefined;
+  }
+
+  private interpolateSecrets(
+    raw: string,
+    vault: SecretVault | undefined,
+    currentUrl: string
+  ): { resolved: string; redactedDisplay: string; error?: string } {
+    if (!raw.includes('<secret:')) {
+      return { resolved: raw, redactedDisplay: raw };
+    }
+    let error: string | undefined;
+    const resolved = raw.replace(SECRET_TOKEN_RE, (_match, key: string) => {
+      const val = resolveScopedSecret(vault, key, currentUrl);
+      if (val === null) {
+        error = `Secret "${key}" is unavailable or not authorized for URL "${currentUrl}".`;
+        return _match;
+      }
+      return val;
+    });
+    return { resolved, redactedDisplay: raw, error };
+  }
+
+  private sanitizeActionForLog(action: ScrapeAction, vault: SecretVault | undefined): ScrapeAction {
+    if (action.type === 'fill_secret') {
+      return {
+        type: 'fill_secret',
+        index: action.index,
+        selector: action.selector,
+        secretKey: action.secretKey,
+        value: `<secret:${action.secretKey ?? 'redacted'}>`,
+      };
+    }
+    return {
+      ...action,
+      text: action.text ? redactSecrets(action.text, vault) : undefined,
+      value: action.value ? redactSecrets(action.value, vault) : undefined,
+    };
+  }
+
   async interact(req: InteractRequest): Promise<InteractResult> {
     let scrapeId = req.scrapeId;
     let session = scrapeId ? this.sessions.get(scrapeId) : undefined;
+    const vault = req.secrets;
+    const warnings: string[] = [];
 
     if (!session && scrapeId) {
-      // Restore persisted session state if server restarted
+      // Restore persisted session state (including tabs & cookies) after restart
       const saved = this.store.getSession(scrapeId);
       if (saved) {
-        session = { state: saved, html: '', lastMarkdown: '' };
-        await this.loadUrlIntoSession(session, saved.url, { pushHistory: false });
+        const tabs = new Map<string, LiveTab>();
+        const savedTabs = saved.tabs && saved.tabs.length > 0
+          ? saved.tabs
+          : [{ id: 'tab-1', url: saved.url, title: saved.title, history: saved.history, historyIndex: saved.historyIndex }];
+        for (const st of savedTabs) {
+          tabs.set(st.id, {
+            id: st.id,
+            url: st.url,
+            title: st.title,
+            html: '',
+            lastMarkdown: '',
+            history: [...st.history],
+            historyIndex: st.historyIndex,
+          });
+        }
+        const activeTabId = saved.activeTabId && tabs.has(saved.activeTabId) ? saved.activeTabId : savedTabs[0].id;
+        session = {
+          state: saved,
+          tabs,
+          activeTabId,
+          actionLog: saved.actionLog ? [...saved.actionLog] : [],
+          tabCounter: savedTabs.length,
+        };
+        const activeTab = tabs.get(activeTabId)!;
+        const policy: DomainPolicy = {
+          allowedDomains: req.allowedDomains ?? saved.allowedDomains,
+          prohibitedDomains: req.prohibitedDomains ?? saved.prohibitedDomains,
+        };
+        try {
+          await this.loadUrlIntoTab(session, activeTab, activeTab.url, policy, { pushHistory: false });
+        } catch (err) {
+          warnings.push(`Failed to reload restored tab: ${(err as Error).message}`);
+        }
         this.sessions.set(scrapeId, session);
       }
     }
@@ -213,7 +324,35 @@ export class InteractService {
       }
       scrapeId = scrapeId ?? crypto.randomUUID();
       const now = new Date().toISOString();
-      const startUrl = normalizeUrl(req.url);
+      let startUrl: string;
+      try {
+        startUrl = normalizeUrl(req.url);
+        assertUrlAllowedByPolicy(startUrl, {
+          allowedDomains: req.allowedDomains,
+          prohibitedDomains: req.prohibitedDomains,
+        });
+      } catch (err) {
+        return {
+          success: false,
+          scrapeId,
+          url: req.url,
+          mode: 'virtual-dom',
+          output: '',
+          actionsExecuted: [],
+          error: (err as Error).message,
+        };
+      }
+
+      // Load named persistent cookie profile if requested
+      const existingProfile = req.profile ? this.store.getProfile(req.profile) : null;
+      const initialTab: LiveTab = {
+        id: 'tab-1',
+        url: startUrl,
+        html: '',
+        lastMarkdown: '',
+        history: [],
+        historyIndex: -1,
+      };
       session = {
         state: {
           scrapeId,
@@ -223,13 +362,19 @@ export class InteractService {
           historyIndex: -1,
           createdAt: now,
           updatedAt: now,
-          cookies: {},
+          cookies: existingProfile ? { ...existingProfile.cookies } : {},
+          profile: req.profile,
+          allowedDomains: req.allowedDomains,
+          prohibitedDomains: req.prohibitedDomains,
         },
-        html: '',
-        lastMarkdown: '',
+        tabs: new Map([[initialTab.id, initialTab]]),
+        activeTabId: initialTab.id,
+        actionLog: [],
+        tabCounter: 1,
       };
+
       try {
-        await this.loadUrlIntoSession(session, startUrl, { pushHistory: true });
+        await this.loadUrlIntoTab(session, initialTab, startUrl, this.getPolicy(session, req), { pushHistory: true });
       } catch (err) {
         return {
           success: false,
@@ -244,79 +389,249 @@ export class InteractService {
       this.sessions.set(scrapeId, session);
     }
 
+    // Update session-level domain policy if caller narrowed/updated it
+    if (req.allowedDomains !== undefined) session.state.allowedDomains = req.allowedDomains;
+    if (req.prohibitedDomains !== undefined) session.state.prohibitedDomains = req.prohibitedDomains;
+    if (req.profile !== undefined) session.state.profile = req.profile;
+
+    const policy = this.getPolicy(session, req);
     const actionsExecuted: string[] = [];
-    const warnings: string[] = [];
+    let outputLines: string[] = [];
+
+    // Handle multi-tab lifecycle requests first
+    if (req.tabAction === 'new') {
+      session.tabCounter += 1;
+      const newId = `tab-${session.tabCounter}`;
+      const targetUrl = req.url ? normalizeUrl(req.url) : session.tabs.get(session.activeTabId)?.url ?? '';
+      if (!targetUrl) {
+        return {
+          success: false,
+          scrapeId: session.state.scrapeId,
+          url: '',
+          mode: 'virtual-dom',
+          output: '',
+          actionsExecuted: [],
+          error: 'Provide "url" when opening a new tab.',
+        };
+      }
+      const newTab: LiveTab = {
+        id: newId,
+        url: targetUrl,
+        html: '',
+        lastMarkdown: '',
+        history: [],
+        historyIndex: -1,
+      };
+      try {
+        await this.loadUrlIntoTab(session, newTab, targetUrl, policy, { pushHistory: true });
+        session.tabs.set(newId, newTab);
+        session.activeTabId = newId;
+        this.persistSession(session);
+        actionsExecuted.push(`tab.new(${newId}, ${newTab.url})`);
+        outputLines.push(`Opened new tab ${newId} at ${newTab.url}`);
+      } catch (err) {
+        warnings.push(`Failed to open new tab: ${(err as Error).message}`);
+      }
+    } else if (req.tabAction === 'switch' && req.tabId) {
+      const target = session.tabs.get(req.tabId);
+      if (!target) {
+        warnings.push(`Tab not found: ${req.tabId}`);
+      } else {
+        session.activeTabId = target.id;
+        if (!target.html) {
+          try {
+            await this.loadUrlIntoTab(session, target, target.url, policy, { pushHistory: false });
+          } catch (err) {
+            warnings.push(`Failed to reload tab ${target.id}: ${(err as Error).message}`);
+          }
+        }
+        this.persistSession(session);
+        actionsExecuted.push(`tab.switch(${target.id})`);
+        outputLines.push(`Switched to tab ${target.id} (${target.url})`);
+      }
+    } else if (req.tabAction === 'close' && req.tabId) {
+      if (session.tabs.size <= 1) {
+        warnings.push('Cannot close the last remaining tab; call stopInteract to end the session.');
+      } else if (session.tabs.delete(req.tabId)) {
+        if (session.activeTabId === req.tabId) {
+          session.activeTabId = [...session.tabs.keys()][0];
+        }
+        this.persistSession(session);
+        actionsExecuted.push(`tab.close(${req.tabId})`);
+        outputLines.push(`Closed tab ${req.tabId}`);
+      } else {
+        warnings.push(`Tab not found: ${req.tabId}`);
+      }
+    }
+
+    const activeTab = session.tabs.get(session.activeTabId)!;
+    const prevState = activeTab.indexedState;
     const pendingFormValues = new Map<string, string>();
     const actionList: ScrapeAction[] = [...(req.actions ?? [])];
 
     if (req.prompt && actionList.length === 0) {
-      const derived = this.promptToActions(req.prompt, session);
+      const derived = this.promptToActions(req.prompt, activeTab);
       if (derived.length === 0) {
-        warnings.push(`Could not map prompt "${req.prompt}" directly to a Virtual DOM action; returning current page state and interactive elements.`);
+        warnings.push(`Could not map prompt "${req.prompt}" directly to a Virtual DOM action; returning indexed AX state.`);
       } else {
         actionList.push(...derived);
       }
     }
 
     if (req.code) {
-      warnings.push('Arbitrary JS code execution requires optional Playwright browser mode; inspect `forms` and `interactiveElements` or pass structured `actions[]`.');
+      warnings.push(
+        'Arbitrary host code execution is disabled for safety. Use structured indexed `actions[]` (click/fill/fill_secret/submit/navigate by `index` or `selector`).'
+      );
     }
-
-    let outputLines: string[] = [];
 
     for (const action of actionList) {
       try {
         if (action.type === 'navigate' && action.url) {
-          const next = resolveAbsUrl(action.url, session.state.url) ?? normalizeUrl(action.url);
-          await this.loadUrlIntoSession(session, next, { pushHistory: true });
+          const next = resolveAbsUrl(action.url, activeTab.url) ?? normalizeUrl(action.url);
+          await this.loadUrlIntoTab(session, activeTab, next, policy, { pushHistory: true });
+          const summary = `Navigated to ${activeTab.url} — "${activeTab.title ?? ''}"`;
           actionsExecuted.push(`navigate(${next})`);
-          outputLines.push(`Navigated to ${session.state.url} — "${session.state.title ?? ''}"`);
-        } else if (action.type === 'fill' || action.type === 'write') {
-          if (action.selector) {
-            const $ = cheerio.load(session.html);
-            const el = $(action.selector).first();
-            const fieldName = el.attr('name') || action.selector.replace(/^[#.]/, '');
-            pendingFormValues.set(fieldName, action.text ?? action.value ?? '');
-            actionsExecuted.push(`fill(${fieldName})`);
-            outputLines.push(`Filled "${fieldName}" with "${action.text ?? action.value ?? ''}"`);
-          }
-        } else if (action.type === 'click' && action.selector) {
-          const $ = cheerio.load(session.html);
-          const el = $(action.selector).first();
-          if (el.length === 0) {
-            warnings.push(`Selector not found: ${action.selector}`);
+          outputLines.push(summary);
+          session.actionLog.push({
+            timestamp: new Date().toISOString(),
+            tabId: activeTab.id,
+            action: this.sanitizeActionForLog(action, vault),
+            resultUrl: activeTab.url,
+            summary,
+          });
+        } else if (action.type === 'fill_secret') {
+          const el = this.resolveElement(activeTab, action);
+          const fieldName = el?.name || action.selector?.replace(/^[#.]/, '') || (action.index ? `index-${action.index}` : '');
+          const secretKey = action.secretKey ?? action.text ?? action.value ?? '';
+          if (!fieldName || !secretKey) {
+            warnings.push('fill_secret requires a target ("index" or "selector") and "secretKey".');
             continue;
           }
-          const href = el.attr('href');
-          if (href) {
-            const next = resolveAbsUrl(href, session.state.url);
-            if (next) {
-              await this.loadUrlIntoSession(session, next, { pushHistory: true });
-              actionsExecuted.push(`click(${action.selector}) -> ${next}`);
-              outputLines.push(`Clicked link -> ${session.state.url}`);
-              continue;
-            }
+          const secretVal = resolveScopedSecret(vault, secretKey, activeTab.url);
+          if (secretVal === null) {
+            warnings.push(`Blocked secret "${secretKey}": missing or not authorized for domain "${activeTab.url}".`);
+            continue;
           }
-          // Clicking submit button submits parent form
-          const parentForm = el.closest('form');
+          pendingFormValues.set(fieldName, secretVal);
+          const summary = `Filled "${fieldName}" with <secret:${secretKey}> (domain-verified)`;
+          actionsExecuted.push(`fill_secret(${fieldName}, <secret:${secretKey}>)`);
+          outputLines.push(summary);
+          session.actionLog.push({
+            timestamp: new Date().toISOString(),
+            tabId: activeTab.id,
+            action: this.sanitizeActionForLog(action, vault),
+            resultUrl: activeTab.url,
+            summary,
+          });
+        } else if (action.type === 'fill' || action.type === 'write') {
+          const el = this.resolveElement(activeTab, action);
+          let fieldName = el?.name;
+          if (!fieldName && action.selector) {
+            const $ = cheerio.load(activeTab.html);
+            fieldName = $(action.selector).first().attr('name') || action.selector.replace(/^[#.]/, '');
+          }
+          if (!fieldName) {
+            warnings.push(`Could not resolve input field for fill action (${action.index ?? action.selector ?? 'missing target'}).`);
+            continue;
+          }
+          const rawVal = action.text ?? action.value ?? '';
+          const interp = this.interpolateSecrets(rawVal, vault, activeTab.url);
+          if (interp.error) {
+            warnings.push(interp.error);
+            continue;
+          }
+          pendingFormValues.set(fieldName, interp.resolved);
+          const display = redactSecrets(interp.redactedDisplay, vault);
+          const targetLabel = action.index !== undefined ? `[${action.index}] ${fieldName}` : fieldName;
+          const summary = `Filled "${targetLabel}" with "${display}"`;
+          actionsExecuted.push(`fill(${targetLabel})`);
+          outputLines.push(summary);
+          session.actionLog.push({
+            timestamp: new Date().toISOString(),
+            tabId: activeTab.id,
+            action: this.sanitizeActionForLog(action, vault),
+            resultUrl: activeTab.url,
+            summary,
+          });
+        } else if (action.type === 'click') {
+          const elMeta = this.resolveElement(activeTab, action);
+          const sel = elMeta?.selector ?? action.selector;
+          if (!sel) {
+            warnings.push(`Target element not found for click (${action.index !== undefined ? `[${action.index}]` : 'missing selector'}).`);
+            continue;
+          }
+          const $ = cheerio.load(activeTab.html);
+          const el = $(sel).first();
+          const href = elMeta?.href ?? (el.length > 0 ? resolveAbsUrl(el.attr('href'), activeTab.url) : undefined);
+          if (href) {
+            await this.loadUrlIntoTab(session, activeTab, href, policy, { pushHistory: true });
+            const label = action.index !== undefined ? `[${action.index}]` : sel;
+            const summary = `Clicked ${label} -> ${activeTab.url}`;
+            actionsExecuted.push(`click(${label}) -> ${activeTab.url}`);
+            outputLines.push(summary);
+            session.actionLog.push({
+              timestamp: new Date().toISOString(),
+              tabId: activeTab.id,
+              action: this.sanitizeActionForLog(action, vault),
+              resultUrl: activeTab.url,
+              summary,
+            });
+            continue;
+          }
+          const parentForm =
+            elMeta?.formIndex !== undefined ? $('form').eq(elMeta.formIndex) : el.closest('form');
           if (parentForm.length > 0) {
-            await this.submitForm(session, $, parentForm, pendingFormValues);
-            actionsExecuted.push(`click-submit(${action.selector}) -> ${session.state.url}`);
-            outputLines.push(`Submitted form -> ${session.state.url}`);
+            await this.submitForm(session, activeTab, $, parentForm, pendingFormValues, policy);
+            const label = action.index !== undefined ? `[${action.index}]` : sel;
+            const summary = `Submitted form via ${label} -> ${activeTab.url}`;
+            actionsExecuted.push(`click-submit(${label}) -> ${activeTab.url}`);
+            outputLines.push(summary);
+            session.actionLog.push({
+              timestamp: new Date().toISOString(),
+              tabId: activeTab.id,
+              action: this.sanitizeActionForLog(action, vault),
+              resultUrl: activeTab.url,
+              summary,
+            });
           } else {
-            actionsExecuted.push(`click(${action.selector})`);
-            outputLines.push(`Clicked "${el.text().trim()}" (no href/form target in Virtual DOM mode)`);
+            const label = elMeta?.text || el.text().trim() || sel;
+            const summary = `Clicked "${label}" (no href/form target in Virtual DOM mode)`;
+            actionsExecuted.push(`click(${sel})`);
+            outputLines.push(summary);
+            session.actionLog.push({
+              timestamp: new Date().toISOString(),
+              tabId: activeTab.id,
+              action: this.sanitizeActionForLog(action, vault),
+              resultUrl: activeTab.url,
+              summary,
+            });
           }
         } else if (action.type === 'submit') {
-          const $ = cheerio.load(session.html);
-          const form = action.selector ? $(action.selector).first() : $('form').first();
+          const $ = cheerio.load(activeTab.html);
+          const elMeta = this.resolveElement(activeTab, action);
+          const form =
+            elMeta?.formIndex !== undefined
+              ? $('form').eq(elMeta.formIndex)
+              : action.selector
+              ? $(action.selector).first().is('form')
+                ? $(action.selector).first()
+                : $(action.selector).first().closest('form')
+              : $('form').first();
           if (form.length === 0) {
             warnings.push('No form found to submit.');
             continue;
           }
-          await this.submitForm(session, $, form, pendingFormValues);
-          actionsExecuted.push(`submit(${action.selector ?? 'form'}) -> ${session.state.url}`);
-          outputLines.push(`Submitted form -> ${session.state.url}`);
+          await this.submitForm(session, activeTab, $, form, pendingFormValues, policy);
+          const summary = `Submitted form -> ${activeTab.url}`;
+          actionsExecuted.push(`submit -> ${activeTab.url}`);
+          outputLines.push(summary);
+          session.actionLog.push({
+            timestamp: new Date().toISOString(),
+            tabId: activeTab.id,
+            action: this.sanitizeActionForLog(action, vault),
+            resultUrl: activeTab.url,
+            summary,
+          });
         } else if (action.type === 'wait') {
           const ms = Math.min(action.milliseconds ?? 200, 2000);
           await new Promise((r) => setTimeout(r, ms));
@@ -326,54 +641,95 @@ export class InteractService {
           outputLines.push('Full document already loaded in Virtual DOM mode.');
         }
       } catch (err) {
-        warnings.push(`Action "${action.type}" failed: ${(err as Error).message}`);
+        warnings.push(`Action "${action.type}" failed: ${redactSecrets((err as Error).message, vault)}`);
       }
     }
 
-    const { forms, interactiveElements } = this.extractFormsAndElements(session.html, session.state.url);
+    this.persistSession(session);
+
+    const nextState = activeTab.indexedState ?? buildIndexedState(activeTab.html, activeTab.url, { includeContextText: true });
+    activeTab.indexedState = nextState;
+    const stateDiff = actionList.length > 0 || req.tabAction ? diffIndexedStates(prevState, nextState) : undefined;
+
     if (outputLines.length === 0) {
       outputLines = [
-        `Session active at ${session.state.url} (${session.state.title ?? 'Untitled'}). Found ${forms.length} form(s) and ${interactiveElements.length} interactive element(s).`,
+        `Session active at ${activeTab.url} (${activeTab.title ?? 'Untitled'}) on ${activeTab.id} (${session.tabs.size} tab(s)). Found ${nextState.forms.length} form(s) and ${nextState.elementCount} indexed element(s).`,
       ];
     }
 
     this.store.recordUsage({
       operation: 'interact',
-      target: session.state.url,
+      target: activeTab.url,
       status: 'success',
       durationMs: 0,
-      rawBytes: session.html.length,
-      markdownBytes: session.lastMarkdown.length,
-      estimatedRawTokens: Math.round(session.html.length / 4),
-      estimatedMarkdownTokens: Math.round(session.lastMarkdown.length / 4),
+      rawBytes: activeTab.html.length,
+      markdownBytes: activeTab.lastMarkdown.length,
+      estimatedRawTokens: Math.round(activeTab.html.length / 4),
+      estimatedMarkdownTokens: Math.round(activeTab.lastMarkdown.length / 4),
       cacheHit: false,
       engine: 'virtual-dom',
       createdAt: new Date().toISOString(),
     });
 
+    const stateFormat = req.stateFormat ?? 'both';
+    const safeOutput = redactSecrets(outputLines.join('\n'), vault);
+    const safeMarkdown =
+      stateFormat === 'ax' ? undefined : redactSecrets(activeTab.lastMarkdown.slice(0, 12_000), vault);
+    const safeAxState =
+      stateFormat === 'markdown' ? undefined : redactSecrets(nextState.text, vault);
+    const safeWarnings = warnings.length > 0 ? warnings.map((w) => redactSecrets(w, vault)) : undefined;
+
     return {
       success: true,
       scrapeId: session.state.scrapeId,
-      url: session.state.url,
-      title: session.state.title,
+      url: activeTab.url,
+      title: activeTab.title ? redactSecrets(activeTab.title, vault) : undefined,
       mode: 'virtual-dom',
-      output: outputLines.join('\n'),
-      markdown: session.lastMarkdown.slice(0, 12_000),
-      forms,
-      interactiveElements,
-      actionsExecuted,
-      warnings: warnings.length > 0 ? warnings : undefined,
+      output: safeOutput,
+      markdown: safeMarkdown,
+      axState: safeAxState,
+      stateDiff: stateDiff
+        ? {
+            ...stateDiff,
+            summary: redactSecrets(stateDiff.summary, vault),
+            addedElements: stateDiff.addedElements.map((e) => ({ ...e, text: redactSecrets(e.text, vault) })),
+            removedElements: stateDiff.removedElements.map((e) => ({ ...e, text: redactSecrets(e.text, vault) })),
+          }
+        : undefined,
+      tabs: this.getTabSummaries(session),
+      activeTabId: session.activeTabId,
+      profile: session.state.profile,
+      actionLog: session.actionLog.slice(-30),
+      forms: nextState.forms,
+      interactiveElements: nextState.elements.slice(0, 100).map((e) => ({
+        index: e.index,
+        role: e.role,
+        tag: e.tag,
+        text: redactSecrets(e.text, vault),
+        href: e.href,
+        selector: e.selector,
+        type: e.type,
+        name: e.name,
+        placeholder: e.placeholder,
+        formIndex: e.formIndex,
+      })),
+      actionsExecuted: actionsExecuted.map((a) => redactSecrets(a, vault)),
+      warnings: safeWarnings,
     };
   }
 
   private async submitForm(
-    session: LiveVirtualPage,
+    session: LiveVirtualSession,
+    tab: LiveTab,
     $: cheerio.CheerioAPI,
     form: ReturnType<cheerio.CheerioAPI>,
-    overrides: Map<string, string>
+    overrides: Map<string, string>,
+    policy: DomainPolicy
   ): Promise<void> {
-    const actionRaw = form.attr('action') || session.state.url;
-    const actionUrl = resolveAbsUrl(actionRaw, session.state.url) ?? session.state.url;
+    const actionRaw = form.attr('action') || tab.url;
+    const actionUrl = resolveAbsUrl(actionRaw, tab.url) ?? tab.url;
+    assertUrlAllowedByPolicy(actionUrl, policy);
+
     const method = (form.attr('method') || 'GET').toUpperCase();
     const params = new URLSearchParams();
 
@@ -390,11 +746,11 @@ export class InteractService {
     }
 
     if (method === 'POST') {
-      await this.loadUrlIntoSession(session, actionUrl, { method: 'POST', body: params, pushHistory: true });
+      await this.loadUrlIntoTab(session, tab, actionUrl, policy, { method: 'POST', body: params, pushHistory: true });
     } else {
       const u = new URL(actionUrl);
       params.forEach((v, k) => u.searchParams.set(k, v));
-      await this.loadUrlIntoSession(session, u.toString(), { method: 'GET', pushHistory: true });
+      await this.loadUrlIntoTab(session, tab, u.toString(), policy, { method: 'GET', pushHistory: true });
     }
   }
 

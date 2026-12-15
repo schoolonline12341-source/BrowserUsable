@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { assertUrlAllowedByPolicy, isUrlAllowedByPolicy } from './domains.js';
 import { hammingDistanceHex64 } from './markdown.js';
 import type { MapperService } from './map.js';
 import type { ScraperService } from './scrape.js';
@@ -35,6 +36,10 @@ export class CrawlerService {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const seedUrl = normalizeUrl(options.url);
+    assertUrlAllowedByPolicy(seedUrl, {
+      allowedDomains: options.allowedDomains,
+      prohibitedDomains: options.prohibitedDomains,
+    });
 
     const job: CrawlJob = {
       id,
@@ -155,6 +160,9 @@ export class CrawlerService {
           return false;
         }
       }
+      if (!isUrlAllowedByPolicy(candidate, { allowedDomains: opts.allowedDomains, prohibitedDomains: opts.prohibitedDomains })) {
+        return false;
+      }
       if (!matchesPathFilters(candidate, opts.includePaths, opts.excludePaths)) return false;
       const key = sanitizeUrlForPattern(candidate, ignoreQuery);
       if (visited.has(key)) return false;
@@ -201,6 +209,8 @@ export class CrawlerService {
           url: item.url,
           formats: formatsWithLinks,
           respectRobotsTxt: opts.respectRobotsTxt ?? opts.scrapeOptions?.respectRobotsTxt,
+          allowedDomains: opts.allowedDomains ?? opts.scrapeOptions?.allowedDomains,
+          prohibitedDomains: opts.prohibitedDomains ?? opts.scrapeOptions?.prohibitedDomains,
         });
 
         if (ctrl.cancelled) return;

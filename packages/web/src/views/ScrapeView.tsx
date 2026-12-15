@@ -3,12 +3,14 @@ import { Copy, Download, Loader2, Play, Check, Sparkles } from 'lucide-react';
 import { apiFetch, copyText, downloadFile } from '../api';
 import { MarkdownView } from '../components/MarkdownView';
 
-const ALL_FORMATS = ['markdown', 'html', 'links', 'images', 'summary', 'branding', 'json', 'rawHtml'] as const;
+const ALL_FORMATS = ['markdown', 'ax', 'html', 'links', 'images', 'summary', 'branding', 'json', 'rawHtml'] as const;
 
 interface ScrapePayload {
   markdown?: string;
   html?: string;
   rawHtml?: string;
+  ax?: string;
+  axElements?: Array<{ index: number; role: string; tag: string; text: string; selector: string }>;
   links?: string[];
   images?: string[];
   summary?: string;
@@ -52,6 +54,8 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
   const [onlyMainContent, setOnlyMainContent] = useState(true);
   const [frontmatter, setFrontmatter] = useState(false);
   const [bypassCache, setBypassCache] = useState(false);
+  const [allowedDomains, setAllowedDomains] = useState('');
+  const [prohibitedDomains, setProhibitedDomains] = useState('');
   const [schemaText, setSchemaText] = useState('');
   const [showSchema, setShowSchema] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -90,6 +94,8 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
           includeFrontmatter: frontmatter,
           maxAge: bypassCache ? 0 : undefined,
           schema,
+          allowedDomains: allowedDomains.trim() ? allowedDomains.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+          prohibitedDomains: prohibitedDomains.trim() ? prohibitedDomains.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
         }),
       });
       if (!res.success && !res.data) throw new Error(res.error || 'Scrape failed');
@@ -111,6 +117,8 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
         ? result.html ?? ''
         : activeTab === 'rawHtml'
         ? result.rawHtml ?? ''
+        : activeTab === 'ax'
+        ? result.ax ?? ''
         : JSON.stringify(
             activeTab === 'links'
               ? result.links
@@ -198,12 +206,22 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
           </label>
           <button type="button" className="btn btn-sm" onClick={() => setShowSchema((s) => !s)}>
             <Sparkles size={13} />
-            {showSchema ? 'Hide JSON Schema' : 'Add JSON Schema'}
+            {showSchema ? 'Hide Options' : 'Schema & Domains'}
           </button>
         </div>
 
         {showSchema && (
-          <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="grid-2">
+              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Allowed Domains (comma-sep, e.g. github.com, *.docs.rs)
+                <input className="input mono" style={{ width: '100%', marginTop: 4 }} value={allowedDomains} onChange={(e) => setAllowedDomains(e.target.value)} placeholder="Optional allowlist..." />
+              </label>
+              <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Prohibited Domains (comma-sep)
+                <input className="input mono" style={{ width: '100%', marginTop: 4 }} value={prohibitedDomains} onChange={(e) => setProhibitedDomains(e.target.value)} placeholder="Optional blocklist..." />
+              </label>
+            </div>
             <textarea
               className="textarea"
               placeholder={'{\n  "type": "object",\n  "properties": {\n    "title": { "type": "string" },\n    "description": { "type": "string" },\n    "headings": { "type": "array" }\n  }\n}'}
@@ -276,6 +294,7 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
                 <button className={`tab ${activeTab === 'markdown' ? 'active' : ''}`} onClick={() => setActiveTab('markdown')}>Markdown</button>
               </>
             )}
+            {result.ax !== undefined && <button className={`tab ${activeTab === 'ax' ? 'active' : ''}`} onClick={() => setActiveTab('ax')}>AX Tree ({result.axElements?.length ?? 0})</button>}
             {result.html !== undefined && <button className={`tab ${activeTab === 'html' ? 'active' : ''}`} onClick={() => setActiveTab('html')}>HTML</button>}
             {result.links !== undefined && <button className={`tab ${activeTab === 'links' ? 'active' : ''}`} onClick={() => setActiveTab('links')}>Links ({result.links.length})</button>}
             {result.images !== undefined && <button className={`tab ${activeTab === 'images' ? 'active' : ''}`} onClick={() => setActiveTab('images')}>Images ({result.images.length})</button>}
@@ -287,6 +306,7 @@ export function ScrapeView({ initialUrl }: { initialUrl?: string }) {
 
           {activeTab === 'rendered' && <MarkdownView markdown={result.markdown ?? ''} />}
           {activeTab === 'markdown' && <pre className="code-block">{result.markdown}</pre>}
+          {activeTab === 'ax' && <pre className="code-block">{result.ax}</pre>}
           {activeTab === 'html' && <pre className="code-block">{result.html}</pre>}
           {activeTab === 'rawHtml' && <pre className="code-block">{result.rawHtml?.slice(0, 50_000)}</pre>}
           {activeTab === 'json' && <pre className="code-block">{JSON.stringify(result.json, null, 2)}</pre>}
