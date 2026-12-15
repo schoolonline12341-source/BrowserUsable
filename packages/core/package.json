@@ -1,0 +1,37 @@
+{
+  "name": "@browserusable/core",
+  "version": "1.0.0",
+  "description": "Core scraping, crawling, mapping, parsing, search, research, monitoring, interaction, and agent engine for BrowserUsable.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "cheerio": "^1.2.0",
+    "diff": "^8.0.2",
+    "fast-xml-parser": "^5.12.1",
+    "linkedom": "^0.18.15",
+    "mammoth": "^1.13.1",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2",
+    "unpdf": "^1.4.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/turndown": "^5.0.6",
+    "typescript": "^5.9.3"
+  }
+}

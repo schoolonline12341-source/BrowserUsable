@@ -1,0 +1,32 @@
+{
+  "name": "@browserusable/api",
+  "version": "1.0.0",
+  "description": "Firecrawl v2-compatible REST API server, SSE stream, OpenAPI spec, embedded MCP HTTP/SSE endpoints, and Web Playground host.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@browserusable/core": "1.0.0",
+    "@browserusable/mcp": "1.0.0",
+    "@hono/node-server": "^1.19.20",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.27",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3"
+  }
+}

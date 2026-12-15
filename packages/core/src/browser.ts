@@ -1,0 +1,264 @@
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import type { ScrapeAction } from './types.js';
+
+export interface BrowserInfo {
+  available: boolean;
+  kind?: 'playwright' | 'chrome';
+  executablePath?: string;
+  playwrightModule?: string;
+  note: string;
+}
+
+const CANDIDATE_BINARIES = [
+  'google-chrome',
+  'google-chrome-stable',
+  'chromium',
+  'chromium-browser',
+  'brave-browser',
+  'microsoft-edge',
+];
+
+const CANDIDATE_PATHS = [
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/snap/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+];
+
+let cachedDetection: BrowserInfo | null = null;
+
+function findSystemChrome(explicitPath?: string): string | undefined {
+  if (explicitPath && fs.existsSync(explicitPath)) return explicitPath;
+  for (const p of CANDIDATE_PATHS) {
+    if (fs.existsSync(p)) return p;
+  }
+  for (const bin of CANDIDATE_BINARIES) {
+    try {
+      const cmd = process.platform === 'win32' ? 'where' : 'which';
+      const out = execFileSync(cmd, [bin], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 })
+        .toString()
+        .trim()
+        .split(/\r?\n/)[0];
+      if (out && fs.existsSync(out)) return out;
+    } catch {
+      // not found
+    }
+  }
+  return undefined;
+}
+
+async function tryImportPlaywright(): Promise<{ mod: Record<string, unknown>; name: string } | null> {
+  for (const pkg of ['playwright', 'playwright-core']) {
+    try {
+      // Dynamic import kept indirect so TypeScript doesn't require optional dep
+      const mod = (await import(/* @vite-ignore */ pkg)) as Record<string, unknown>;
+      if (mod && mod.chromium) return { mod, name: pkg };
+    } catch {
+      // Optional dependency not installed
+    }
+  }
+  return null;
+}
+
+export async function detectBrowser(explicitChromePath?: string, forceRefresh = false): Promise<BrowserInfo> {
+  if (cachedDetection && !forceRefresh) return cachedDetection;
+
+  const chromePath = findSystemChrome(explicitChromePath);
+  const pw = await tryImportPlaywright();
+
+  if (pw) {
+    cachedDetection = {
+      available: true,
+      kind: 'playwright',
+      executablePath: chromePath,
+      playwrightModule: pw.name,
+      note: chromePath
+        ? `Using ${pw.name} with Chromium at ${chromePath}`
+        : `Using ${pw.name} managed browser`,
+    };
+    return cachedDetection;
+  }
+
+  if (chromePath) {
+    cachedDetection = {
+      available: true,
+      kind: 'chrome',
+      executablePath: chromePath,
+      note: `Detected Chrome/Chromium at ${chromePath} (install optional "playwright-core" for full JS rendering & screenshots)`,
+    };
+    return cachedDetection;
+  }
+
+  cachedDetection = {
+    available: false,
+    note: 'No local Chrome/Chromium or Playwright detected. Using fast HTTP + SPA hydration + Virtual DOM engine (zero-dep mode). Install Chrome or playwright-core to enable full headless rendering & screenshots.',
+  };
+  return cachedDetection;
+}
+
+export interface BrowserRenderResult {
+  html: string;
+  url: string;
+  statusCode: number;
+  screenshotBase64?: string;
+  actionsExecuted: string[];
+}
+
+export async function renderWithBrowser(options: {
+  url: string;
+  chromePath?: string;
+  timeoutMs?: number;
+  waitFor?: number;
+  userAgent?: string;
+  headers?: Record<string, string>;
+  actions?: ScrapeAction[];
+  wantScreenshot?: boolean;
+  mobile?: boolean;
+}): Promise<BrowserRenderResult | null> {
+  const pw = await tryImportPlaywright();
+  if (!pw) return null;
+
+  const chromePath = findSystemChrome(options.chromePath);
+  const chromium = pw.mod.chromium as {
+    launch(opts: Record<string, unknown>): Promise<{
+      newContext(opts: Record<string, unknown>): Promise<{
+        newPage(): Promise<PlaywrightPage>;
+        close(): Promise<void>;
+      }>;
+      close(): Promise<void>;
+    }>;
+  };
+
+  interface PlaywrightPage {
+    setExtraHTTPHeaders(headers: Record<string, string>): Promise<void>;
+    goto(url: string, opts: Record<string, unknown>): Promise<{ status(): number } | null>;
+    waitForTimeout(ms: number): Promise<void>;
+    click(selector: string, opts?: Record<string, unknown>): Promise<void>;
+    fill(selector: string, value: string, opts?: Record<string, unknown>): Promise<void>;
+    type(selector: string, text: string, opts?: Record<string, unknown>): Promise<void>;
+    press(selector: string, key: string): Promise<void>;
+    evaluate<T>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T>;
+    content(): Promise<string>;
+    url(): string;
+    screenshot(opts: Record<string, unknown>): Promise<Buffer>;
+  }
+
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+  const actionsExecuted: string[] = [];
+
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      ...(chromePath ? { executablePath: chromePath } : {}),
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    });
+    const context = await browser.newContext({
+      viewport: options.mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+      userAgent: options.userAgent,
+      ignoreHTTPSErrors: false,
+    });
+    const page = await context.newPage();
+    if (options.headers && Object.keys(options.headers).length > 0) {
+      await page.setExtraHTTPHeaders(options.headers);
+    }
+    const response = await page.goto(options.url, {
+      waitUntil: 'networkidle',
+      timeout: options.timeoutMs ?? 25_000,
+    });
+    if (options.waitFor && options.waitFor > 0) {
+      await page.waitForTimeout(Math.min(options.waitFor, 15_000));
+    }
+
+    if (options.actions) {
+      for (const action of options.actions) {
+        switch (action.type) {
+          case 'wait':
+            await page.waitForTimeout(Math.min(action.milliseconds ?? 500, 10_000));
+            actionsExecuted.push(`wait(${action.milliseconds ?? 500})`);
+            break;
+          case 'click':
+            if (action.selector) {
+              await page.click(action.selector, { timeout: 5000 });
+              actionsExecuted.push(`click(${action.selector})`);
+            }
+            break;
+          case 'fill':
+          case 'write':
+            if (action.selector) {
+              await page.fill(action.selector, action.text ?? action.value ?? '');
+              actionsExecuted.push(`fill(${action.selector})`);
+            }
+            break;
+          case 'press':
+            if (action.selector && action.key) {
+              await page.press(action.selector, action.key);
+              actionsExecuted.push(`press(${action.selector}, ${action.key})`);
+            }
+            break;
+          case 'scroll':
+            await page.evaluate(
+              action.direction === 'up'
+                ? 'window.scrollBy(0, -window.innerHeight)'
+                : 'window.scrollBy(0, window.innerHeight)'
+            );
+            actionsExecuted.push(`scroll(${action.direction ?? 'down'})`);
+            break;
+          case 'navigate':
+            if (action.url) {
+              await page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: options.timeoutMs ?? 20_000 });
+              actionsExecuted.push(`navigate(${action.url})`);
+            }
+            break;
+          case 'evaluate':
+            if (action.script) {
+              await page.evaluate(action.script);
+              actionsExecuted.push('evaluate(script)');
+            }
+            break;
+        }
+      }
+    }
+
+    const html = await page.content();
+    const finalUrl = page.url();
+    const statusCode = response ? response.status() : 200;
+    let screenshotBase64: string | undefined;
+    if (options.wantScreenshot) {
+      const buf = await page.screenshot({ fullPage: false, type: 'png' });
+      screenshotBase64 = `data:image/png;base64,${buf.toString('base64')}`;
+    }
+    await context.close();
+    return { html, url: finalUrl, statusCode, screenshotBase64, actionsExecuted };
+  } catch {
+    return null;
+  } finally {
+    if (browser) {
+      try {
+        await browser.close();
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+}
+
+export function looksLikeJsShell(html: string): boolean {
+  const lower = html.toLowerCase();
+  const bodyMatch = lower.match(/<body[^>]*>([\s\S]*?)<\/body>/);
+  const body = bodyMatch ? bodyMatch[1] : lower;
+  const stripped = body
+    .replace(/<script[\s\S]*?<\/script>/g, '')
+    .replace(/<style[\s\S]*?<\/style>/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hasSpaRoot = /id=["'](root|app|__next|__nuxt)["']/i.test(html);
+  const hasEnableJsMsg = /enable javascript|you need to enable javascript|requires javascript/i.test(stripped);
+  return hasEnableJsMsg || (hasSpaRoot && stripped.length < 180);
+}

@@ -1,0 +1,34 @@
+{
+  "name": "@browserusable/cli",
+  "version": "1.0.0",
+  "description": "CLI for BrowserUsable — scrape, crawl, map, batch, search, parse, extract, agent, monitor, serve, mcp, init, usage, doctor.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "browserusable": "./dist/index.js",
+    "bu": "./dist/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@browserusable/api": "1.0.0",
+    "@browserusable/core": "1.0.0",
+    "@browserusable/mcp": "1.0.0",
+    "commander": "^14.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3"
+  }
+}

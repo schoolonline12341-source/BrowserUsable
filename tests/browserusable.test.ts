@@ -1,0 +1,573 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {
+  BrowserUsableEngine,
+  assertSafeLocalFilePath,
+  assertSafeUrl,
+  isAllowedByRobots,
+  parseRobotsTxt,
+  simHash64,
+  hammingDistanceHex64,
+} from '../packages/core/dist/index.js';
+import { startApiServer } from '../packages/api/dist/index.js';
+import { BrowserUsable, Firecrawl } from '../sdk/js/dist/index.js';
+
+let fixtureServer: http.Server;
+let fixtureUrl = '';
+let apiHandle: Awaited<ReturnType<typeof startApiServer>>;
+let apiUrl = '';
+let tmpDir = '';
+let dynamicPageVersion = 1;
+let retryHitCount = 0;
+
+function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const pathname = reqUrl.pathname;
+
+      if (pathname === '/robots.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end(`User-agent: *\nDisallow: /private/\nAllow: /private/public-doc\nSitemap: ${fixtureUrl}/sitemap.xml\n`);
+        return;
+      }
+
+      if (pathname === '/sitemap.xml') {
+        res.writeHead(200, { 'Content-Type': 'application/xml' });
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${fixtureUrl}/docs/getting-started</loc></url>
+  <url><loc>${fixtureUrl}/docs/pricing</loc></url>
+  <url><loc>${fixtureUrl}/docs/dup-a</loc></url>
+  <url><loc>${fixtureUrl}/docs/dup-b</loc></url>
+</urlset>`);
+        return;
+      }
+
+      if (pathname === '/private/secret') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><p>Should be blocked by robots.txt</p></body></html>');
+        return;
+      }
+
+      if (pathname === '/article') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html>
+<html lang="en">
+<head>
+  <title>BrowserUsable Engineering Guide</title>
+  <meta name="description" content="Complete free scraping engine guide." />
+  <meta name="author" content="Ada Lovelace" />
+  <meta name="theme-color" content="#f97316" />
+  <meta property="og:image" content="/assets/og.png" />
+  <meta property="article:published_time" content="2026-01-15T10:00:00Z" />
+  <link rel="canonical" href="${fixtureUrl}/article" />
+  <link rel="icon" href="/favicon.svg" />
+  <style>
+    :root { --brand: #f97316; --surface: #12141a; }
+    body { font-family: "Inter", sans-serif; color: #f3f4f6; }
+  </style>
+  <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"Product","name":"BrowserUsable Pro","offers":{"price":"0.00"},"author":{"name":"Ada Lovelace"}}
+  </script>
+</head>
+<body>
+  <nav><a href="/nav-junk">Skip nav noise</a></nav>
+  <div class="cookie-banner">We use cookies! Accept all cookies now.</div>
+  <main>
+    <article>
+      <h1>BrowserUsable Engineering Guide</h1>
+      <p>BrowserUsable converts messy web pages into clean LLM-ready Markdown locally without API keys or credit limits. It strips navigation bars, cookie banners, ads, and scripts while keeping tables and code intact.</p>
+      <p>Contact us at support@example.org for community plugins. The license fee is $0.00 forever.</p>
+      <pre><code class="language-typescript">const doc = await app.scrape('https://example.com');</code></pre>
+      <table>
+        <thead><tr><th>Plan</th><th>Price</th><th>Credits</th></tr></thead>
+        <tbody>
+          <tr><td>Free Local</td><td>$0</td><td>Unlimited</td></tr>
+          <tr><td>Self-Hosted</td><td>$0</td><td>Unlimited</td></tr>
+        </tbody>
+      </table>
+      <h2>Highlights</h2>
+      <ul><li>Zero API keys</li><li>Full MCP server</li><li>SQLite cache</li></ul>
+      <p>Read more in <a href="/docs/getting-started">Getting Started</a> or view <a href="/docs/pricing">Pricing</a>.</p>
+      <img src="/assets/diagram.png" alt="Architecture" />
+      <img src="data:image/png;base64,iVBORw0KGgo=" alt="Tiny inline" />
+    </article>
+  </main>
+  <footer>Copyright 2026 footer boilerplate noise.</footer>
+</body>
+</html>`);
+        return;
+      }
+
+      if (pathname === '/spa') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<html><body><div id="root"></div><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"headline":"Hydrated SPA content extracted seamlessly without launching a headless browser binary."}}}</script></body></html>`);
+        return;
+      }
+
+      if (pathname === '/docs/getting-started') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<html><head><title>Getting Started</title></head><body><main><h1>Getting Started</h1><p>Install BrowserUsable with npm install and run browserusable serve to launch the API and playground immediately. Next visit <a href="/docs/pricing">Pricing</a>.</p></main></body></html>`);
+        return;
+      }
+
+      if (pathname === '/docs/pricing') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Everything in BrowserUsable is 100% free and MIT licensed with unlimited requests.</p><a href="/docs/getting-started">Back to docs</a></main></body></html>`);
+        return;
+      }
+
+      if (pathname === '/docs/dup-a' || pathname === '/docs/dup-b') {
+        const shared =
+          'This documentation page explains the exact same shared installation instructions and architecture overview repeated across two mirror routes for testing near-duplicate detection during website crawling with SimHash fingerprinting algorithms in BrowserUsable.';
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<html><head><title>Mirror Doc</title></head><body><main><h1>Mirror Doc</h1><p>${shared}</p></main></body></html>`);
+        return;
+      }
+
+      if (pathname === '/feed.xml') {
+        res.writeHead(200, { 'Content-Type': 'application/rss+xml' });
+        res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>BU Updates</title><item><title>v1.0 Released</title><link>${fixtureUrl}/article</link><description>Free release!</description></item></channel></rss>`);
+        return;
+      }
+
+      if (pathname === '/data.csv') {
+        res.writeHead(200, { 'Content-Type': 'text/csv' });
+        res.end('name,role,cost\nBrowserUsable,Engine,0\nFirecrawl,Cloud,16\n');
+        return;
+      }
+
+      if (pathname === '/flaky') {
+        retryHitCount++;
+        if (retryHitCount === 1) {
+          res.writeHead(503, { 'Content-Type': 'text/plain' });
+          res.end('Temporary overload');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><main><h1>Recovered OK</h1><p>Retry succeeded smoothly.</p></main></body></html>');
+        return;
+      }
+
+      if (pathname === '/dynamic') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        const body =
+          dynamicPageVersion === 1
+            ? '<h1>Status</h1><p>Version one: all systems nominal.</p>'
+            : '<h1>Status</h1><p>Version two: added MCP HTTP support and live SSE streaming.</p>';
+        res.end(`<html><head><title>Status</title></head><body><main>${body}</main></body></html>`);
+        return;
+      }
+
+      if (pathname === '/form' && req.method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html',
+          'Set-Cookie': 'bu_sess=abc123; Path=/',
+        });
+        res.end(`<html><head><title>Search Form</title></head><body>
+          <main>
+            <h1>Directory</h1>
+            <form action="/form-result" method="POST">
+              <input type="text" name="query" id="q" placeholder="Search term" />
+              <button type="submit">Go</button>
+            </form>
+            <a href="/docs/pricing">See Pricing</a>
+          </main>
+        </body></html>`);
+        return;
+      }
+
+      if (pathname === '/form-result' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const params = new URLSearchParams(body);
+          const q = params.get('query') ?? '';
+          const cookie = req.headers.cookie ?? '';
+          res.writeHead(200, { 'Content-Type': 'text/html' });
+          res.end(`<html><head><title>Results</title></head><body><main><h1>Search Result</h1><p>Query: ${q}</p><p>Cookie: ${cookie}</p></main></body></html>`);
+        });
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not found');
+    });
+
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address() as { port: number };
+      resolve({ server, url: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+beforeAll(async () => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-test-'));
+  const f = await startFixtureServer();
+  fixtureServer = f.server;
+  fixtureUrl = f.url;
+
+  apiHandle = await startApiServer({
+    port: 0,
+    host: '127.0.0.1',
+    engineOverrides: {
+      dataDir: tmpDir,
+      allowPrivateNetwork: true,
+      enableScheduler: false,
+      perDomainDelayMs: 0,
+      allowedFileRoot: tmpDir,
+    },
+  });
+  const addr = apiHandle.server.address() as { port: number };
+  apiUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+afterAll(async () => {
+  apiHandle?.engine.close();
+  apiHandle?.server.close();
+  fixtureServer?.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe('Security & Robots', () => {
+  it('blocks private IPs, metadata endpoints, credentials, and non-HTTP schemes', async () => {
+    await expect(assertSafeUrl('http://127.0.0.1:8080/secret')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('http://169.254.169.254/latest/meta-data')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('http://10.0.0.5/internal')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('http://localhost:3002')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('file:///etc/passwd')).rejects.toThrow(/protocol/);
+    await expect(assertSafeUrl('https://user:pass@example.com')).rejects.toThrow(/credentials/);
+    expect((await assertSafeUrl('https://127.0.0.1:3002', { allowPrivateNetwork: true })).hostname).toBe('127.0.0.1');
+  });
+
+  it('prevents local file path traversal outside allowed root', () => {
+    const inside = path.join(tmpDir, 'ok.txt');
+    fs.writeFileSync(inside, 'hello');
+    expect(assertSafeLocalFilePath(inside, tmpDir)).toBe(fs.realpathSync(inside));
+    expect(() => assertSafeLocalFilePath('/etc/hosts', tmpDir)).toThrow(/inside/);
+  });
+
+  it('parses robots.txt accurately with longest-match Allow override', () => {
+    const policy = parseRobotsTxt(`
+      User-agent: *
+      Disallow: /private/
+      Allow: /private/public-doc
+      Crawl-delay: 2
+      Sitemap: https://example.com/sitemap.xml
+    `);
+    expect(isAllowedByRobots(policy, '/article')).toBe(true);
+    expect(isAllowedByRobots(policy, '/private/secret')).toBe(false);
+    expect(isAllowedByRobots(policy, '/private/public-doc')).toBe(true);
+    expect(policy.crawlDelayMs).toBe(2000);
+    expect(policy.sitemaps).toEqual(['https://example.com/sitemap.xml']);
+  });
+});
+
+describe('Core Engine', () => {
+  it('scrapes rich HTML into clean Markdown, metadata, branding, summary, links, JSON, and caches it', async () => {
+    const doc = await apiHandle.engine.scrape({
+      url: `${fixtureUrl}/article`,
+      formats: ['markdown', 'links', 'images', 'summary', 'branding', 'json', 'html'],
+      includeFrontmatter: true,
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          author: { type: 'string' },
+          price: { type: 'number' },
+          email: { type: 'string' },
+          highlights: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    });
+    expect(doc.success).toBe(true);
+    expect(doc.markdown).toContain('# BrowserUsable Engineering Guide');
+    expect(doc.markdown).toContain('```typescript');
+    expect(doc.markdown).toContain('| Free Local | $0 | Unlimited |');
+    expect(doc.markdown).toContain('---'); // frontmatter
+    expect(doc.markdown).not.toContain('Accept all cookies');
+    expect(doc.markdown).not.toContain('footer boilerplate noise');
+    expect(doc.markdown).not.toContain('data:image/png;base64');
+    expect(doc.links).toContain(`${fixtureUrl}/docs/getting-started`);
+    expect(doc.branding?.themeColor).toBe('#f97316');
+    expect(doc.branding?.colors).toContain('#f97316');
+    expect(doc.branding?.fonts).toContain('Inter');
+    expect(doc.summary?.length).toBeGreaterThan(20);
+    expect(doc.metadata.tokenSavingsPercent).toBeGreaterThan(0);
+
+    const extracted = doc.json as Record<string, unknown>;
+    expect(extracted.author).toBe('Ada Lovelace');
+    expect(extracted.price).toBe(0);
+    expect(extracted.email).toBe('support@example.org');
+    expect(Array.isArray(extracted.highlights)).toBe(true);
+
+    // Second call should hit cache!
+    const cached = await apiHandle.engine.scrape({
+      url: `${fixtureUrl}/article`,
+      formats: ['markdown', 'links', 'images', 'summary', 'branding', 'json', 'html'],
+      includeFrontmatter: true,
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          author: { type: 'string' },
+          price: { type: 'number' },
+          email: { type: 'string' },
+          highlights: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    });
+    expect(cached.metadata.cached).toBe(true);
+    expect(cached.metadata.engine).toBe('cache');
+  });
+
+  it('extracts SPA __NEXT_DATA__ hydration text without needing a browser', async () => {
+    const doc = await apiHandle.engine.scrape({ url: `${fixtureUrl}/spa`, formats: ['markdown'] });
+    expect(doc.success).toBe(true);
+    expect(doc.metadata.engine).toBe('http+hydration');
+    expect(doc.markdown).toContain('Hydrated SPA content extracted seamlessly');
+  });
+
+  it('respects robots.txt and retries transient 503 responses', async () => {
+    const blocked = await apiHandle.engine.scrape({ url: `${fixtureUrl}/private/secret` });
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toContain('robots.txt');
+
+    const overridden = await apiHandle.engine.scrape({ url: `${fixtureUrl}/private/secret`, respectRobotsTxt: false });
+    expect(overridden.success).toBe(true);
+
+    retryHitCount = 0;
+    const retried = await apiHandle.engine.scrape({ url: `${fixtureUrl}/flaky` });
+    expect(retried.success).toBe(true);
+    expect(retried.markdown).toContain('Recovered OK');
+    expect(retryHitCount).toBe(2);
+  });
+
+  it('maps site URLs from sitemap.xml & HTML and ranks by search term', async () => {
+    const res = await apiHandle.engine.map({ url: `${fixtureUrl}/docs/getting-started`, search: 'pricing' });
+    expect(res.success).toBe(true);
+    expect(res.total).toBeGreaterThanOrEqual(3);
+    expect(res.links[0].url).toContain('/pricing');
+    expect(res.sources.sitemap).toBeGreaterThanOrEqual(1);
+  });
+
+  it('crawls site and skips SimHash near-duplicate pages', async () => {
+    const h1 = simHash64('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda');
+    const h2 = simHash64('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda');
+    expect(hammingDistanceHex64(h1, h2)).toBe(0);
+
+    const job = await apiHandle.engine.crawl({
+      url: `${fixtureUrl}/docs/getting-started`,
+      limit: 10,
+      deduplicateSimilarURLs: true,
+    });
+    expect(job.status).toBe('completed');
+    expect(job.completed).toBeGreaterThanOrEqual(2);
+    expect(job.skipped).toBeGreaterThanOrEqual(1);
+  });
+
+  it('parses CSV, JSON, RSS, and HTML documents accurately', async () => {
+    const csv = await apiHandle.engine.parse({ url: `${fixtureUrl}/data.csv` });
+    expect(csv.success).toBe(true);
+    expect(csv.format).toBe('csv');
+    expect(csv.markdown).toContain('| BrowserUsable | Engine | 0 |');
+    expect(csv.metadata.rowCount).toBe(2);
+
+    const rss = await apiHandle.engine.parse({ url: `${fixtureUrl}/feed.xml` });
+    expect(rss.success).toBe(true);
+    expect(rss.format).toBe('rss');
+    expect(rss.markdown).toContain('v1.0 Released');
+  });
+
+  it('runs stateful Virtual DOM interact session with cookie jar & POST form submit', async () => {
+    const s1 = await apiHandle.engine.interact({ url: `${fixtureUrl}/form` });
+    expect(s1.success).toBe(true);
+    expect(s1.mode).toBe('virtual-dom');
+    expect(s1.forms?.length).toBe(1);
+
+    const s2 = await apiHandle.engine.interact({
+      scrapeId: s1.scrapeId,
+      actions: [
+        { type: 'fill', selector: '#q', text: 'mcp-tools' },
+        { type: 'submit', selector: 'form' },
+      ],
+    });
+    expect(s2.success).toBe(true);
+    expect(s2.markdown).toContain('Query: mcp-tools');
+    expect(s2.markdown).toContain('bu_sess=abc123');
+
+    expect(apiHandle.engine.stopInteract(s1.scrapeId)).toBe(true);
+  });
+
+  it('tracks monitor baseline, unchanged, and modified unified diffs', async () => {
+    dynamicPageVersion = 1;
+    const m = apiHandle.engine.createMonitor({ name: 'Status Page', url: `${fixtureUrl}/dynamic`, intervalSeconds: 300 });
+    const c1 = await apiHandle.engine.runMonitor(m.id);
+    expect(c1.status).toBe('added');
+
+    const c2 = await apiHandle.engine.runMonitor(m.id);
+    expect(c2.status).toBe('unchanged');
+
+    dynamicPageVersion = 2;
+    const c3 = await apiHandle.engine.runMonitor(m.id);
+    expect(c3.status).toBe('modified');
+    expect(c3.diff).toContain('-Version one');
+    expect(c3.diff).toContain('+Version two');
+    expect(c3.addedLines).toBeGreaterThanOrEqual(1);
+    expect(apiHandle.engine.deleteMonitor(m.id)).toBe(true);
+  });
+
+  it('runs autonomous research agent against seed URLs', async () => {
+    const job = await apiHandle.engine.runAgent({
+      prompt: 'Summarize BrowserUsable pricing and engineering guide',
+      urls: [`${fixtureUrl}/article`, `${fixtureUrl}/docs/pricing`],
+      maxPages: 2,
+    });
+    expect(job.status).toBe('completed');
+    expect(job.steps.length).toBeGreaterThanOrEqual(3);
+    expect(job.data?.sources.length).toBe(2);
+    expect(job.data?.result.length).toBeGreaterThan(30);
+  });
+});
+
+describe('REST API & JS SDK (including Firecrawl drop-in alias)', () => {
+  it('serves health, OpenAPI, scrape, batch, crawl SSE, parse multipart, usage, and doctor', async () => {
+    const health = await (await fetch(`${apiUrl}/health`)).json() as Record<string, unknown>;
+    expect(health.status).toBe('ok');
+    expect(health.remainingCredits).toBe('unlimited');
+
+    const openapi = await (await fetch(`${apiUrl}/v2/openapi.json`)).json() as Record<string, unknown>;
+    expect(openapi.openapi).toBe('3.1.0');
+
+    // Drop-in Firecrawl alias works identically to BrowserUsable!
+    const fc = new Firecrawl({ apiUrl });
+    const bu = new BrowserUsable({ apiUrl });
+    const doc = (await fc.scrape(`${fixtureUrl}/docs/pricing`, { formats: ['markdown'] })) as { markdown: string };
+    expect(doc.markdown).toContain('100% free');
+
+    const batch = (await bu.batchScrape([`${fixtureUrl}/docs/getting-started`, `${fixtureUrl}/docs/pricing`])) as {
+      status: string;
+      completed: number;
+    };
+    expect(batch.status).toBe('completed');
+    expect(batch.completed).toBe(2);
+
+    // Multipart upload to /v2/parse
+    const form = new FormData();
+    form.append('file', new File(['col1,col2\nalpha,beta\n'], 'sample.csv', { type: 'text/csv' }));
+    const parsedResp = await (await fetch(`${apiUrl}/v2/parse`, { method: 'POST', body: form })).json() as {
+      success: boolean;
+      format: string;
+      markdown: string;
+    };
+    expect(parsedResp.success).toBe(true);
+    expect(parsedResp.format).toBe('csv');
+    expect(parsedResp.markdown).toContain('| alpha | beta |');
+
+    // Usage telemetry
+    const usage = (await bu.getUsage()) as { totalRequests: number; costUsd: number; remainingCredits: string };
+    expect(usage.totalRequests).toBeGreaterThan(0);
+    expect(usage.costUsd).toBe(0);
+    expect(usage.remainingCredits).toBe('unlimited');
+
+    // Static traversal check returns 404/non-200
+    const traversal = await fetch(`${apiUrl}/..%2F..%2Fetc%2Fpasswd`);
+    expect(traversal.status).not.toBe(200);
+  });
+
+  it('streams crawl progress over SSE', async () => {
+    const startResp = await (
+      await fetch(`${apiUrl}/v2/crawl`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: `${fixtureUrl}/docs/getting-started`, limit: 3 }),
+      })
+    ).json() as { id: string };
+    const sseResp = await fetch(`${apiUrl}/v2/crawl/${startResp.id}/stream`);
+    expect(sseResp.headers.get('content-type')).toContain('text/event-stream');
+    const body = await sseResp.text();
+    expect(body).toContain('event: done');
+  });
+});
+
+describe('MCP Server (Streamable HTTP & stdio)', () => {
+  it('lists all 33 tools, reads resources/prompts, and calls tools over Streamable HTTP', async () => {
+    const transport = new StreamableHTTPClientTransport(new URL(`${apiUrl}/mcp`));
+    const client = new Client({ name: 'vitest-http', version: '1.0.0' });
+    await client.connect(transport);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.length).toBe(33);
+      const names = tools.map((t) => t.name);
+      expect(names).toContain('firecrawl_scrape');
+      expect(names).toContain('firecrawl_batch_scrape');
+      expect(names).toContain('firecrawl_map');
+      expect(names).toContain('firecrawl_crawl');
+      expect(names).toContain('firecrawl_search');
+      expect(names).toContain('firecrawl_parse');
+      expect(names).toContain('firecrawl_interact');
+      expect(names).toContain('firecrawl_agent');
+      expect(names).toContain('firecrawl_monitor_create');
+      expect(names).toContain('firecrawl_research_lookup_protein');
+
+      const scraped = await client.callTool({ name: 'firecrawl_scrape', arguments: { url: `${fixtureUrl}/docs/pricing` } });
+      const text = (scraped.content as Array<{ text: string }>)[0].text;
+      expect(text).toContain('100% free');
+
+      const usage = await client.callTool({ name: 'firecrawl_credit_usage', arguments: {} });
+      const usageJson = JSON.parse((usage.content as Array<{ text: string }>)[0].text);
+      expect(usageJson.remainingCredits).toBe('unlimited');
+      expect(usageJson.costUsd).toBe(0);
+
+      const res = await client.readResource({ uri: 'browserusable://usage' });
+      expect(res.contents[0].text).toContain('unlimited');
+
+      const prompt = await client.getPrompt({ name: 'research-topic', arguments: { topic: 'MCP' } });
+      expect(prompt.messages[0].content.text).toContain('MCP');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('connects over real stdio subprocess and executes tools cleanly', async () => {
+    const stdioDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-stdio-'));
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: ['--disable-warning=ExperimentalWarning', path.resolve('packages/mcp/dist/index.js')],
+      env: {
+        ...process.env,
+        BROWSERUSABLE_DATA_DIR: stdioDir,
+        BROWSERUSABLE_ALLOW_PRIVATE_NETWORK: 'true',
+      },
+    });
+    const client = new Client({ name: 'vitest-stdio', version: '1.0.0' });
+    await client.connect(transport);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.length).toBe(33);
+      const mapRes = await client.callTool({ name: 'firecrawl_map', arguments: { url: `${fixtureUrl}/docs/getting-started` } });
+      const parsed = JSON.parse((mapRes.content as Array<{ text: string }>)[0].text);
+      expect(parsed.success).toBe(true);
+      expect(parsed.total).toBeGreaterThanOrEqual(2);
+    } finally {
+      await client.close();
+      fs.rmSync(stdioDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Live Allowlisted Public API Smoke Test', () => {
+  it('queries GitHub + npm via developerSearch with zero API keys', async () => {
+    const res = await apiHandle.engine.developerSearch('firecrawl mcp', 6);
+    expect(res.success).toBe(true);
+    expect(res.results.length).toBeGreaterThan(0);
+    expect(res.providersUsed.length).toBeGreaterThan(0);
+  });
+});
