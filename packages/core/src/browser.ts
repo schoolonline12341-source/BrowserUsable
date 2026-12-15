@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { assertSafeUrl } from './security.js';
 import type { ScrapeAction } from './types.js';
 
 export interface BrowserInfo {
@@ -135,6 +136,7 @@ export async function renderWithBrowser(options: {
   actions?: ScrapeAction[];
   wantScreenshot?: boolean;
   mobile?: boolean;
+  allowPrivateNetwork?: boolean;
 }): Promise<BrowserRenderResult | null> {
   const pw = await tryImportPlaywright();
   if (!pw) return null;
@@ -151,6 +153,14 @@ export async function renderWithBrowser(options: {
   };
 
   interface PlaywrightPage {
+    route(
+      pattern: string,
+      handler: (route: {
+        request(): { url(): string };
+        continue(): Promise<void>;
+        abort(reason?: string): Promise<void>;
+      }) => Promise<void>
+    ): Promise<void>;
     setExtraHTTPHeaders(headers: Record<string, string>): Promise<void>;
     goto(url: string, opts: Record<string, unknown>): Promise<{ status(): number } | null>;
     waitForTimeout(ms: number): Promise<void>;
@@ -179,6 +189,19 @@ export async function renderWithBrowser(options: {
       ignoreHTTPSErrors: false,
     });
     const page = await context.newPage();
+    // Intercept every HTTP(S) navigation, redirect, and subrequest before Chromium sends it
+    await page.route('**/*', async (route) => {
+      const reqUrl = route.request().url();
+      if (/^https?:/i.test(reqUrl)) {
+        try {
+          await assertSafeUrl(reqUrl, { allowPrivateNetwork: options.allowPrivateNetwork });
+        } catch {
+          await route.abort('blockedbyclient');
+          return;
+        }
+      }
+      await route.continue();
+    });
     if (options.headers && Object.keys(options.headers).length > 0) {
       await page.setExtraHTTPHeaders(options.headers);
     }
@@ -226,7 +249,10 @@ export async function renderWithBrowser(options: {
             break;
           case 'navigate':
             if (action.url) {
-              await page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: options.timeoutMs ?? 20_000 });
+              await page.goto(action.url, {
+                waitUntil: 'domcontentloaded',
+                timeout: options.timeoutMs ?? 20_000,
+              });
               actionsExecuted.push(`navigate(${action.url})`);
             }
             break;
@@ -277,6 +303,8 @@ export function looksLikeJsShell(html: string): boolean {
     .replace(/\s+/g, ' ')
     .trim();
   const hasSpaRoot = /id=["'](root|app|__next|__nuxt)["']/i.test(html);
-  const hasEnableJsMsg = /enable javascript|you need to enable javascript|requires javascript/i.test(stripped);
+  const hasEnableJsMsg = /enable javascript|you need to enable javascript|requires javascript/i.test(
+    stripped
+  );
   return hasEnableJsMsg || (hasSpaRoot && stripped.length < 180);
 }

@@ -82,7 +82,9 @@ function rowsToMarkdownTable(rows: string[][]): string {
   const width = Math.max(...rows.map((r) => r.length));
   const pad = (r: string[]) =>
     '| ' +
-    Array.from({ length: width }, (_, i) => (r[i] ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ') +
+    Array.from({ length: width }, (_, i) => (r[i] ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(
+      ' | '
+    ) +
     ' |';
   const header = pad(rows[0]);
   const sep = '| ' + Array.from({ length: width }, () => '---').join(' | ') + ' |';
@@ -243,23 +245,30 @@ export class DocumentParserService {
           format = rssItems ? 'rss' : 'atom';
           const list = Array.isArray(rssItems ?? atomEntries)
             ? ((rssItems ?? atomEntries) as Array<Record<string, unknown>>)
-            : [((rssItems ?? atomEntries) as Record<string, unknown>)];
+            : [(rssItems ?? atomEntries) as Record<string, unknown>];
           const channelTitle =
             ((parsed.rss as Record<string, unknown>)?.channel as Record<string, unknown>)?.title ??
             (parsed.feed as Record<string, unknown>)?.title;
           if (channelTitle) title = String(channelTitle);
           const lines: string[] = title ? [`# ${title}`] : [];
           for (const item of list.slice(0, 100)) {
-            const itTitle = item.title && typeof item.title === 'object' ? (item.title as Record<string, unknown>)['#text'] : item.title;
+            const itTitle =
+              item.title && typeof item.title === 'object'
+                ? (item.title as Record<string, unknown>)['#text']
+                : item.title;
             const linkObj = item.link;
             const itLink =
               typeof linkObj === 'string'
                 ? linkObj
                 : linkObj && typeof linkObj === 'object'
-                ? (linkObj as Record<string, unknown>)['@_href'] ?? ''
-                : '';
+                  ? ((linkObj as Record<string, unknown>)['@_href'] ?? '')
+                  : '';
             const desc = item.description ?? item.summary ?? '';
-            lines.push(`## ${itLink ? `[${itTitle}](${itLink})` : itTitle}\n${String(desc).replace(/<[^>]+>/g, '').trim()}`);
+            lines.push(
+              `## ${itLink ? `[${itTitle}](${itLink})` : itTitle}\n${String(desc)
+                .replace(/<[^>]+>/g, '')
+                .trim()}`
+            );
           }
           markdown = lines.join('\n\n');
           text = markdown;

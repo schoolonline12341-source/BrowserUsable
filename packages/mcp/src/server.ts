@@ -54,22 +54,46 @@ export function createBrowserUsableMcpServer(
           'Scrape a single URL into clean Markdown (default), HTML, rawHtml, links, images, summary, metadata, branding, screenshot (if Playwright installed), or structured JSON. Free and unlimited.',
         inputSchema: {
           url: z.string().describe('Target URL to scrape (https:// optional).'),
-          formats: z.array(OUTPUT_FORMATS).optional().describe('Output formats to return. Default: ["markdown"].'),
-          onlyMainContent: z.boolean().optional().describe('Extract main article/docs content only (strips nav/footer/ads). Default: true.'),
+          formats: z
+            .array(OUTPUT_FORMATS)
+            .optional()
+            .describe('Output formats to return. Default: ["markdown"].'),
+          onlyMainContent: z
+            .boolean()
+            .optional()
+            .describe('Extract main article/docs content only (strips nav/footer/ads). Default: true.'),
           includeTags: z.array(z.string()).optional().describe('CSS selectors to include exclusively.'),
           excludeTags: z.array(z.string()).optional().describe('CSS selectors to remove before conversion.'),
-          headers: z.record(z.string()).optional().describe('Custom HTTP request headers.'),
+          headers: z.record(z.string(), z.string()).optional().describe('Custom HTTP request headers.'),
           waitFor: z.number().optional().describe('Extra milliseconds to wait in browser mode.'),
           timeout: z.number().optional().describe('Timeout in milliseconds.'),
           maxAge: z.number().optional().describe('Max cache age in milliseconds (0 bypasses cache).'),
-          useBrowser: z.enum(['auto', 'always', 'never']).optional().describe('Headless browser strategy. Default: auto.'),
+          useBrowser: z
+            .enum(['auto', 'always', 'never'])
+            .optional()
+            .describe('Headless browser strategy. Default: auto.'),
           respectRobotsTxt: z.boolean().optional().describe('Respect robots.txt directives.'),
-          includeFrontmatter: z.boolean().optional().describe('Prepend YAML frontmatter with title/url/author to markdown.'),
-          schema: z.record(z.unknown()).optional().describe('Optional JSON Schema for structured extraction.'),
+          includeFrontmatter: z
+            .boolean()
+            .optional()
+            .describe('Prepend YAML frontmatter with title/url/author to markdown.'),
+          schema: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe('Optional JSON Schema for structured extraction.'),
           prompt: z.string().optional().describe('Optional extraction prompt.'),
-          actions: z.array(SCRAPE_ACTION).optional().describe('Browser actions to run before capturing content.'),
-          allowedDomains: z.array(z.string()).optional().describe('Allow only URLs matching these domains/globs.'),
-          prohibitedDomains: z.array(z.string()).optional().describe('Block URLs matching these domains/globs.'),
+          actions: z
+            .array(SCRAPE_ACTION)
+            .optional()
+            .describe('Browser actions to run before capturing content.'),
+          allowedDomains: z
+            .array(z.string())
+            .optional()
+            .describe('Allow only URLs matching these domains/globs.'),
+          prohibitedDomains: z
+            .array(z.string())
+            .optional()
+            .describe('Block URLs matching these domains/globs.'),
         },
         annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
       },
@@ -123,7 +147,13 @@ export function createBrowserUsableMcpServer(
         inputSchema: {
           url: z.string().describe('Seed site URL.'),
           search: z.string().optional().describe('Filter/rank discovered URLs by relevance to this keyword.'),
-          limit: z.number().int().min(1).max(5000).optional().describe('Maximum URLs to return. Default: 200.'),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(5000)
+            .optional()
+            .describe('Maximum URLs to return. Default: 200.'),
           includeSubdomains: z.boolean().optional(),
           ignoreSitemap: z.boolean().optional(),
           ignoreQueryParameters: z.boolean().optional(),
@@ -151,7 +181,13 @@ export function createBrowserUsableMcpServer(
         inputSchema: {
           url: z.string().describe('Starting URL to crawl.'),
           limit: z.number().int().min(1).max(500).optional().describe('Max pages to crawl. Default: 10.'),
-          maxDiscoveryDepth: z.number().int().min(0).max(10).optional().describe('Max link depth from seed URL.'),
+          maxDiscoveryDepth: z
+            .number()
+            .int()
+            .min(0)
+            .max(10)
+            .optional()
+            .describe('Max link depth from seed URL.'),
           includePaths: z.array(z.string()).optional(),
           excludePaths: z.array(z.string()).optional(),
           allowExternalLinks: z.boolean().optional(),
@@ -231,7 +267,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_parse',
       {
         title: 'Parse Document',
-        description: 'Parse PDF, DOCX, CSV, TSV, JSON, XML, RSS, Atom, HTML, Markdown, or plain text from a URL, base64 payload, or local file path.',
+        description:
+          'Parse PDF, DOCX, CSV, TSV, JSON, XML, RSS, Atom, HTML, Markdown, or plain text from a URL, base64 payload, or local file path.',
         inputSchema: {
           url: z.string().optional().describe('Document URL to fetch and parse.'),
           filePath: z.string().optional().describe('Local file path inside allowed root.'),
@@ -254,10 +291,14 @@ export function createBrowserUsableMcpServer(
       'browserusable_extract',
       {
         title: 'Extract Structured Data',
-        description: 'Extract structured JSON matching a schema from one or more URLs. Uses free local heuristics (JSON-LD/tables/meta/labels) and auto-upgrades to Ollama/OpenAI/Anthropic when configured.',
+        description:
+          'Extract structured JSON matching a schema from one or more URLs. Uses free local heuristics (JSON-LD/tables/meta/labels) and auto-upgrades to Ollama/OpenAI/Anthropic when configured.',
         inputSchema: {
           urls: z.array(z.string()).min(1).max(8),
-          schema: z.record(z.unknown()).optional().describe('JSON Schema describing desired output.'),
+          schema: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe('JSON Schema describing desired output.'),
           prompt: z.string().optional(),
           enableWebSearch: z.boolean().optional(),
         },
@@ -276,7 +317,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_search',
       {
         title: 'Search Web',
-        description: 'Search the web using free multi-provider fusion (DuckDuckGo, Wikipedia, HN Algolia, GitHub, plus optional SearXNG/Brave/Serper/Tavily). Optionally scrape full Markdown for results.',
+        description:
+          'Search the web using free multi-provider fusion (DuckDuckGo, Wikipedia, HN Algolia, GitHub, plus optional SearXNG/Brave/Serper/Tavily). Optionally scrape full Markdown for results.',
         inputSchema: {
           query: z.string().min(1).describe('Search query.'),
           limit: z.number().int().min(1).max(30).optional().describe('Max results. Default: 10.'),
@@ -314,7 +356,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_dev_search',
       {
         title: 'Developer Search',
-        description: 'Search GitHub repositories, issues/PRs, npm packages, Stack Overflow, and Hacker News (free, no API key).',
+        description:
+          'Search GitHub repositories, issues/PRs, npm packages, Stack Overflow, and Hacker News (free, no API key).',
         inputSchema: {
           query: z.string().min(1),
           limit: z.number().int().min(1).max(30).optional(),
@@ -330,7 +373,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_gov_search',
       {
         title: 'Government Index Search',
-        description: 'Search official US Federal Register rules, notices, and regulatory documents (free, no API key).',
+        description:
+          'Search official US Federal Register rules, notices, and regulatory documents (free, no API key).',
         inputSchema: {
           query: z.string().min(1),
           limit: z.number().int().min(1).max(20).optional(),
@@ -363,7 +407,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_paper_inspect',
       {
         title: 'Inspect Paper',
-        description: 'Inspect metadata, authors, abstract, venue, citations, and open-access PDF URL for a paper by DOI, arXiv ID, OpenAlex ID, or title.',
+        description:
+          'Inspect metadata, authors, abstract, venue, citations, and open-access PDF URL for a paper by DOI, arXiv ID, OpenAlex ID, or title.',
         inputSchema: { identifier: z.string().min(1) },
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
@@ -379,7 +424,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_paper_read',
       {
         title: 'Read Paper',
-        description: 'Read a scientific paper as Markdown (parses open-access PDF when available, otherwise formats metadata + abstract).',
+        description:
+          'Read a scientific paper as Markdown (parses open-access PDF when available, otherwise formats metadata + abstract).',
         inputSchema: { identifier: z.string().min(1) },
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
@@ -414,7 +460,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_protein_lookup',
       {
         title: 'Lookup Protein (UniProtKB)',
-        description: 'Look up a protein in UniProtKB for curated function, subcellular location, GO terms, evidence codes, and literature references.',
+        description:
+          'Look up a protein in UniProtKB for curated function, subcellular location, GO terms, evidence codes, and literature references.',
         inputSchema: { query: z.string().min(1) },
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
@@ -436,15 +483,40 @@ export function createBrowserUsableMcpServer(
         inputSchema: {
           url: z.string().optional().describe('URL to start a new interactive session or open in a new tab.'),
           sessionId: z.string().optional().describe('Existing session ID to continue.'),
-          prompt: z.string().optional().describe('Natural-language action (e.g. "click 3", "fill 2 with hello", "search for TypeScript", "go back").'),
-          actions: z.array(SCRAPE_ACTION).optional().describe('Structured actions to execute in order (prefer numeric `index` from axState).'),
-          profile: z.string().optional().describe('Named persistent cookie profile to load/save across runs.'),
-          allowedDomains: z.array(z.string()).optional().describe('Allow only URLs matching these domains/globs.'),
-          prohibitedDomains: z.array(z.string()).optional().describe('Block URLs matching these domains/globs.'),
-          secrets: z.record(z.union([z.string(), z.record(z.string())])).optional().describe('Domain-scoped secrets vault, e.g. {"https://*.example.com": {"password": "..."}}. Never echoed in output or logs.'),
+          prompt: z
+            .string()
+            .optional()
+            .describe(
+              'Natural-language action (e.g. "click 3", "fill 2 with hello", "search for TypeScript", "go back").'
+            ),
+          actions: z
+            .array(SCRAPE_ACTION)
+            .optional()
+            .describe('Structured actions to execute in order (prefer numeric `index` from axState).'),
+          profile: z
+            .string()
+            .optional()
+            .describe('Named persistent cookie profile to load/save across runs.'),
+          allowedDomains: z
+            .array(z.string())
+            .optional()
+            .describe('Allow only URLs matching these domains/globs.'),
+          prohibitedDomains: z
+            .array(z.string())
+            .optional()
+            .describe('Block URLs matching these domains/globs.'),
+          secrets: z
+            .record(z.string(), z.union([z.string(), z.record(z.string(), z.string())]))
+            .optional()
+            .describe(
+              'Domain-scoped secrets vault, e.g. {"https://*.example.com": {"password": "..."}}. Never echoed in output or logs.'
+            ),
           tabAction: z.enum(['list', 'new', 'switch', 'close']).optional().describe('Multi-tab action.'),
           tabId: z.string().optional().describe('Target tab ID for switch/close.'),
-          stateFormat: z.enum(['ax', 'markdown', 'both']).optional().describe('Return compact AX state, markdown, or both (default: both).'),
+          stateFormat: z
+            .enum(['ax', 'markdown', 'both'])
+            .optional()
+            .describe('Return compact AX state, markdown, or both (default: both).'),
           code: z.string().optional(),
         },
         annotations: { readOnlyHint: false, openWorldHint: true },
@@ -516,11 +588,12 @@ export function createBrowserUsableMcpServer(
       'browserusable_agent',
       {
         title: 'Run Research Agent',
-        description: 'Autonomous multi-step web research agent. Plans queries, searches free providers, scrapes top pages, and returns cited findings + optional structured JSON.',
+        description:
+          'Autonomous multi-step web research agent. Plans queries, searches free providers, scrapes top pages, and returns cited findings + optional structured JSON.',
         inputSchema: {
           prompt: z.string().min(1),
           urls: z.array(z.string()).optional().describe('Optional seed URLs.'),
-          schema: z.record(z.unknown()).optional(),
+          schema: z.record(z.string(), z.unknown()).optional(),
           maxPages: z.number().int().min(1).max(12).optional(),
           effort: z.enum(['low', 'medium', 'high']).optional(),
           waitForCompletion: z.boolean().optional().describe('Default: true.'),
@@ -548,7 +621,9 @@ export function createBrowserUsableMcpServer(
       },
       async ({ id }) => {
         const job = engine.getAgentJob(id);
-        return job ? formatJsonResult(job) : formatJsonResult({ success: false, error: `Agent job not found: ${id}` }, true);
+        return job
+          ? formatJsonResult(job)
+          : formatJsonResult({ success: false, error: `Agent job not found: ${id}` }, true);
       }
     );
   }
@@ -559,11 +634,17 @@ export function createBrowserUsableMcpServer(
       'browserusable_monitor_create',
       {
         title: 'Create Monitor',
-        description: 'Create a recurring page-change monitor with unified diff history and optional webhook alerts.',
+        description:
+          'Create a recurring page-change monitor with unified diff history and optional webhook alerts.',
         inputSchema: {
           url: z.string().min(1),
           name: z.string().optional(),
-          intervalSeconds: z.number().int().min(60).optional().describe('Check interval in seconds (min 60, default 3600).'),
+          intervalSeconds: z
+            .number()
+            .int()
+            .min(60)
+            .optional()
+            .describe('Check interval in seconds (min 60, default 3600).'),
           onlyMainContent: z.boolean().optional(),
           selector: z.string().optional().describe('Optional CSS selector to monitor exclusively.'),
           webhook: z.string().optional(),
@@ -625,7 +706,9 @@ export function createBrowserUsableMcpServer(
       },
       async ({ id, ...patch }) => {
         const updated = engine.updateMonitor(id, patch);
-        return updated ? formatJsonResult(updated) : formatJsonResult({ error: `Monitor not found: ${id}` }, true);
+        return updated
+          ? formatJsonResult(updated)
+          : formatJsonResult({ error: `Monitor not found: ${id}` }, true);
       }
     );
   }
@@ -697,7 +780,8 @@ export function createBrowserUsableMcpServer(
       'browserusable_usage',
       {
         title: 'Usage & Token Savings',
-        description: 'Get local usage telemetry: unlimited local usage ($0 spent), cache hit rate, estimated LLM tokens saved, and estimated cloud cost saved.',
+        description:
+          'Get local usage telemetry: unlimited local usage ($0 spent), cache hit rate, estimated LLM tokens saved, and estimated cloud cost saved.',
         inputSchema: { days: z.number().int().min(1).max(365).optional() },
         annotations: { readOnlyHint: true },
       },
@@ -777,7 +861,13 @@ export function createBrowserUsableMcpServer(
     'browserusable://usage',
     { title: 'Usage & Token Savings', mimeType: 'application/json' },
     async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(engine.getUsageSummary(30), null, 2) }],
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: 'application/json',
+          text: JSON.stringify(engine.getUsageSummary(30), null, 2),
+        },
+      ],
     })
   );
 
@@ -786,7 +876,9 @@ export function createBrowserUsableMcpServer(
     'browserusable://monitors',
     { title: 'Active Monitors', mimeType: 'application/json' },
     async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(engine.listMonitors(), null, 2) }],
+      contents: [
+        { uri: uri.href, mimeType: 'application/json', text: JSON.stringify(engine.listMonitors(), null, 2) },
+      ],
     })
   );
 
@@ -795,7 +887,9 @@ export function createBrowserUsableMcpServer(
     'browserusable://doctor',
     { title: 'System Diagnostics', mimeType: 'application/json' },
     async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await engine.doctor(), null, 2) }],
+      contents: [
+        { uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await engine.doctor(), null, 2) },
+      ],
     })
   );
 

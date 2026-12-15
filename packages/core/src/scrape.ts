@@ -5,13 +5,7 @@ import { renderWithRawCdp } from './cdp.js';
 import { assertUrlAllowedByPolicy } from './domains.js';
 import { extractStructuredData } from './extract.js';
 import { SmartFetcher } from './fetcher.js';
-import {
-  convertHtmlToDocument,
-  estimateTokens,
-  extractBranding,
-  sha256,
-  simHash64,
-} from './markdown.js';
+import { convertHtmlToDocument, estimateTokens, extractBranding, sha256, simHash64 } from './markdown.js';
 import { isAllowedByRobots, RobotsCache } from './robots.js';
 import { assertSafeUrl, normalizeUrl } from './security.js';
 import type { BrowserUsableStore } from './store.js';
@@ -49,7 +43,8 @@ export class ScraperService {
   async scrape(options: ScrapeOptions): Promise<ScrapeResult> {
     const start = Date.now();
     const scrapeId = crypto.randomUUID();
-    const formats: OutputFormat[] = options.formats && options.formats.length > 0 ? options.formats : ['markdown'];
+    const formats: OutputFormat[] =
+      options.formats && options.formats.length > 0 ? options.formats : ['markdown'];
     const warnings: string[] = [];
 
     let targetUrl: string;
@@ -101,7 +96,11 @@ export class ScraperService {
         const policy = await this.robots.getPolicy(
           parsed.origin,
           async (robotsUrl) => {
-            const r = await this.fetcher.fetch(robotsUrl, { timeoutMs: 5000, retries: 0, skipRateLimit: true });
+            const r = await this.fetcher.fetch(robotsUrl, {
+              timeoutMs: 5000,
+              retries: 0,
+              skipRateLimit: true,
+            });
             return r.statusCode === 200 ? r.text : null;
           },
           options.userAgent ?? this.config.defaultUserAgent
@@ -155,6 +154,7 @@ export class ScraperService {
             actions: options.actions,
             wantScreenshot,
             mobile: options.mobile,
+            allowPrivateNetwork: this.config.allowPrivateNetwork,
           });
           if (rendered) {
             rawHtml = rendered.html;
@@ -171,6 +171,7 @@ export class ScraperService {
             executablePath: browserInfo.executablePath,
             waitFor: options.waitFor,
             wantScreenshot,
+            allowPrivateNetwork: this.config.allowPrivateNetwork,
           });
           if (rendered) {
             rawHtml = rendered.html;
@@ -230,12 +231,16 @@ export class ScraperService {
             scrapeId,
             engine: 'http',
             wordCount: textOut.split(/\s+/).filter(Boolean).length,
-            readingTimeMinutes: Math.max(1, Math.round((textOut.split(/\s+/).filter(Boolean).length / 220) * 10) / 10),
+            readingTimeMinutes: Math.max(
+              1,
+              Math.round((textOut.split(/\s+/).filter(Boolean).length / 220) * 10) / 10
+            ),
             rawBytes,
             markdownBytes: mdBytes,
             estimatedRawTokens: estRaw,
             estimatedMarkdownTokens: estMd,
-            tokenSavingsPercent: estRaw > 0 ? Math.max(0, Math.round(((estRaw - estMd) / estRaw) * 1000) / 10) : 0,
+            tokenSavingsPercent:
+              estRaw > 0 ? Math.max(0, Math.round(((estRaw - estMd) / estRaw) * 1000) / 10) : 0,
             contentHash: sha256(textOut),
             simHash: simHash64(textOut),
             durationMs: Date.now() - start,
@@ -248,18 +253,23 @@ export class ScraperService {
             ...(formats.includes('html') ? { html: fetched.text } : {}),
           };
           if (statusCode >= 400) out.error = `HTTP ${statusCode}`;
-          this.recordUsage('scrape', targetUrl, out.success ? 'success' : 'error', metadata.durationMs, rawBytes, mdBytes, false, 'http');
+          this.recordUsage(
+            'scrape',
+            targetUrl,
+            out.success ? 'success' : 'error',
+            metadata.durationMs,
+            rawBytes,
+            mdBytes,
+            false,
+            'http'
+          );
           return out;
         }
 
         rawHtml = fetched.text;
 
         // Auto-upgrade to Playwright or raw CDP if response looks like an empty JS shell
-        if (
-          useBrowserMode !== 'never' &&
-          browserInfo.available &&
-          looksLikeJsShell(rawHtml)
-        ) {
+        if (useBrowserMode !== 'never' && browserInfo.available && looksLikeJsShell(rawHtml)) {
           await assertSafeUrl(finalUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
           let upgradedHtml = '';
           let upgradedFinalUrl = finalUrl;
@@ -273,6 +283,7 @@ export class ScraperService {
               headers: options.headers,
               wantScreenshot,
               mobile: options.mobile,
+              allowPrivateNetwork: this.config.allowPrivateNetwork,
             });
             if (rendered) {
               upgradedHtml = rendered.html;
@@ -288,6 +299,7 @@ export class ScraperService {
               executablePath: browserInfo.executablePath,
               waitFor: options.waitFor ?? 400,
               wantScreenshot,
+              allowPrivateNetwork: this.config.allowPrivateNetwork,
             });
             if (rendered) {
               upgradedHtml = rendered.html;
@@ -325,7 +337,9 @@ export class ScraperService {
       );
     }
     if (hasActions && engine !== 'browser') {
-      warnings.push('Page actions require Playwright browser mode. Use `interact` for Virtual DOM form/link navigation without Chrome.');
+      warnings.push(
+        'Page actions require Playwright browser mode. Use `interact` for Virtual DOM form/link navigation without Chrome.'
+      );
     }
 
     const converted = convertHtmlToDocument(rawHtml, finalUrl, {
@@ -344,7 +358,10 @@ export class ScraperService {
     const estimatedMarkdownTokens = estimateTokens(converted.markdown);
     const tokenSavingsPercent =
       estimatedRawTokens > 0
-        ? Math.max(0, Math.round(((estimatedRawTokens - estimatedMarkdownTokens) / estimatedRawTokens) * 1000) / 10)
+        ? Math.max(
+            0,
+            Math.round(((estimatedRawTokens - estimatedMarkdownTokens) / estimatedRawTokens) * 1000) / 10
+          )
         : 0;
 
     const metadata: DocumentMetadata = {
@@ -423,7 +440,9 @@ export class ScraperService {
       });
       result.json = extracted.data;
       if (extracted.mode === 'heuristic') {
-        warnings.push('Structured JSON extracted using free local heuristics (JSON-LD/tables/meta/labels). Set OLLAMA_URL, OPENAI_API_KEY, or ANTHROPIC_API_KEY for LLM extraction.');
+        warnings.push(
+          'Structured JSON extracted using free local heuristics (JSON-LD/tables/meta/labels). Set OLLAMA_URL, OPENAI_API_KEY, or ANTHROPIC_API_KEY for LLM extraction.'
+        );
       }
     }
 
@@ -454,7 +473,13 @@ export class ScraperService {
     return result;
   }
 
-  private errorResult(scrapeId: string, url: string, error: string, start: number, statusCode: number): ScrapeResult {
+  private errorResult(
+    scrapeId: string,
+    url: string,
+    error: string,
+    start: number,
+    statusCode: number
+  ): ScrapeResult {
     return {
       success: false,
       error,

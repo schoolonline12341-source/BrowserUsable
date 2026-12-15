@@ -20,7 +20,18 @@ export interface ExtractConfig {
 }
 
 export interface ScrapeAction {
-  type: 'wait' | 'click' | 'write' | 'fill' | 'fill_secret' | 'press' | 'scroll' | 'screenshot' | 'navigate' | 'submit' | 'evaluate';
+  type:
+    | 'wait'
+    | 'click'
+    | 'write'
+    | 'fill'
+    | 'fill_secret'
+    | 'press'
+    | 'scroll'
+    | 'screenshot'
+    | 'navigate'
+    | 'submit'
+    | 'evaluate';
   index?: number;
   selector?: string;
   text?: string;
@@ -473,7 +484,14 @@ export interface InteractResult {
     name?: string;
     action: string;
     method: string;
-    fields: Array<{ index?: number; name: string; type: string; value?: string; placeholder?: string; required?: boolean }>;
+    fields: Array<{
+      index?: number;
+      name: string;
+      type: string;
+      value?: string;
+      placeholder?: string;
+      required?: boolean;
+    }>;
   }>;
   interactiveElements?: Array<{
     index: number;
@@ -687,7 +705,13 @@ export interface DoctorReport {
   nodeVersion: string;
   platform: string;
   storage: { backend: 'sqlite' | 'json'; dataDir: string; path: string };
-  browser: { available: boolean; kind?: 'playwright' | 'cdp' | 'chrome'; executablePath?: string; cdpUrl?: string; note: string };
+  browser: {
+    available: boolean;
+    kind?: 'playwright' | 'cdp' | 'chrome';
+    executablePath?: string;
+    cdpUrl?: string;
+    note: string;
+  };
   llm: { configured: boolean; provider?: string; model?: string; note: string };
   searchProviders: { free: string[]; optionalConfigured: string[] };
   security: { allowPrivateNetwork: boolean; respectRobotsTxt: boolean; apiKeyRequired: boolean };

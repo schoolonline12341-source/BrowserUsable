@@ -97,7 +97,9 @@ export function MarkdownView({ markdown }: { markdown: string }) {
 
     // Horizontal rule
     if (/^---+$/.test(line.trim())) {
-      blocks.push(<hr key={k++} style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '14px 0' }} />);
+      blocks.push(
+        <hr key={k++} style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '14px 0' }} />
+      );
       i++;
       continue;
     }
@@ -131,11 +133,19 @@ export function MarkdownView({ markdown }: { markdown: string }) {
       blocks.push(
         <table key={k++}>
           <thead>
-            <tr>{headers.map((h, idx) => <th key={idx}>{renderInline(h)}</th>)}</tr>
+            <tr>
+              {headers.map((h, idx) => (
+                <th key={idx}>{renderInline(h)}</th>
+              ))}
+            </tr>
           </thead>
           <tbody>
             {rows.map((r, rIdx) => (
-              <tr key={rIdx}>{r.map((cell, cIdx) => <td key={cIdx}>{renderInline(cell)}</td>)}</tr>
+              <tr key={rIdx}>
+                {r.map((cell, cIdx) => (
+                  <td key={cIdx}>{renderInline(cell)}</td>
+                ))}
+              </tr>
             ))}
           </tbody>
         </table>
@@ -152,7 +162,9 @@ export function MarkdownView({ markdown }: { markdown: string }) {
       }
       blocks.push(
         <ul key={k++}>
-          {items.map((it, idx) => <li key={idx}>{renderInline(it)}</li>)}
+          {items.map((it, idx) => (
+            <li key={idx}>{renderInline(it)}</li>
+          ))}
         </ul>
       );
       continue;
@@ -167,7 +179,9 @@ export function MarkdownView({ markdown }: { markdown: string }) {
       }
       blocks.push(
         <ol key={k++}>
-          {items.map((it, idx) => <li key={idx}>{renderInline(it)}</li>)}
+          {items.map((it, idx) => (
+            <li key={idx}>{renderInline(it)}</li>
+          ))}
         </ol>
       );
       continue;

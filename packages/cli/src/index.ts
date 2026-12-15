@@ -12,10 +12,14 @@ const program = new Command();
 
 program
   .name('browserusable')
-  .description('Independent, free, zero-API-key, local-first web scraping, search, extraction, monitoring, and multi-tab browser workbench.')
+  .description(
+    'Independent, free, zero-API-key, local-first web scraping, search, extraction, monitoring, and multi-tab browser workbench.'
+  )
   .version(VERSION);
 
-async function makeEngine(opts: { allowPrivate?: boolean; noRobots?: boolean; allowLocalFiles?: boolean } = {}) {
+async function makeEngine(
+  opts: { allowPrivate?: boolean; noRobots?: boolean; allowLocalFiles?: boolean } = {}
+) {
   return BrowserUsableEngine.create({
     enableScheduler: false,
     ...(opts.allowPrivate ? { allowPrivateNetwork: true } : {}),
@@ -42,7 +46,9 @@ program
   .action(async (url, opts) => {
     const engine = await makeEngine(opts);
     try {
-      const formats = String(opts.format).split(',').map((s) => s.trim()) as OutputFormat[];
+      const formats = String(opts.format)
+        .split(',')
+        .map((s) => s.trim()) as OutputFormat[];
       let schema: Record<string, unknown> | undefined;
       if (opts.schema) {
         const raw = fs.existsSync(opts.schema) ? fs.readFileSync(opts.schema, 'utf8') : opts.schema;
@@ -57,12 +63,23 @@ program
         maxAge: opts.cache === false ? 0 : undefined,
         schema,
         prompt: opts.prompt,
-        allowedDomains: opts.allowDomains ? String(opts.allowDomains).split(',').map((s) => s.trim()) : undefined,
-        prohibitedDomains: opts.blockDomains ? String(opts.blockDomains).split(',').map((s) => s.trim()) : undefined,
+        allowedDomains: opts.allowDomains
+          ? String(opts.allowDomains)
+              .split(',')
+              .map((s) => s.trim())
+          : undefined,
+        prohibitedDomains: opts.blockDomains
+          ? String(opts.blockDomains)
+              .split(',')
+              .map((s) => s.trim())
+          : undefined,
       });
-      const out = opts.json || formats.length > 1 || (formats[0] !== 'markdown' && formats[0] !== 'ax')
-        ? JSON.stringify(res, null, 2)
-        : (formats[0] === 'ax' ? (res.ax ?? '') : (res.markdown ?? ''));
+      const out =
+        opts.json || formats.length > 1 || (formats[0] !== 'markdown' && formats[0] !== 'ax')
+          ? JSON.stringify(res, null, 2)
+          : formats[0] === 'ax'
+            ? (res.ax ?? '')
+            : (res.markdown ?? '');
       if (opts.output) {
         fs.writeFileSync(opts.output, out, 'utf8');
         console.error(`Saved to ${opts.output} (saved ${res.metadata.tokenSavingsPercent}% tokens)`);
@@ -134,9 +151,15 @@ program
             .replace(/[^a-zA-Z0-9]+/g, '_')
             .replace(/^_|_$/g, '')
             .slice(0, 80);
-          fs.writeFileSync(path.join(opts.out, `${String(idx + 1).padStart(3, '0')}-${slug || 'page'}.md`), doc.markdown ?? '', 'utf8');
+          fs.writeFileSync(
+            path.join(opts.out, `${String(idx + 1).padStart(3, '0')}-${slug || 'page'}.md`),
+            doc.markdown ?? '',
+            'utf8'
+          );
         });
-        console.error(`Crawl ${job.status}: saved ${job.completed} page(s) to ${opts.out} (${job.skipped} near-duplicates skipped, ${job.errors.length} error(s))`);
+        console.error(
+          `Crawl ${job.status}: saved ${job.completed} page(s) to ${opts.out} (${job.skipped} near-duplicates skipped, ${job.errors.length} error(s))`
+        );
       } else {
         console.log(JSON.stringify(job, null, 2));
       }
@@ -251,9 +274,15 @@ program
 
 program
   .command('serve')
-  .description('Start the unified BrowserUsable REST API (/api/v1) + Web Playground + embedded MCP HTTP/SSE server.')
+  .description(
+    'Start the unified BrowserUsable REST API (/api/v1) + Web Playground + embedded MCP HTTP/SSE server.'
+  )
   .option('-p, --port <port>', 'Port', '3002')
-  .option('-H, --host <host>', 'Host to bind (use 0.0.0.0 explicitly to expose beyond localhost)', '127.0.0.1')
+  .option(
+    '-H, --host <host>',
+    'Host to bind (use 0.0.0.0 explicitly to expose beyond localhost)',
+    '127.0.0.1'
+  )
   .option('--profile <profile>', 'MCP profile: full|core|search', 'full')
   .option('--allow-private', 'Allow scraping localhost / private network URLs')
   .action(async (opts) => {
@@ -267,13 +296,21 @@ program
     const doc = await engine.doctor();
     console.log(`\n  BrowserUsable v${VERSION} — Free & Local-First`);
     console.log(`  Web Playground : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/`);
-    console.log(`  REST API (v1)  : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/api/v1/scrape`);
-    console.log(`  OpenAPI Spec   : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/api/v1/openapi.json`);
+    console.log(
+      `  REST API (v1)  : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/api/v1/scrape`
+    );
+    console.log(
+      `  OpenAPI Spec   : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/api/v1/openapi.json`
+    );
     console.log(`  MCP HTTP       : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/mcp`);
     console.log(`  MCP SSE        : http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/sse`);
     console.log(`  Storage        : ${doc.storage.backend} (${doc.storage.path})`);
-    console.log(`  Browser        : ${doc.browser.available ? doc.browser.kind : 'Virtual DOM + HTTP Hydration (zero-dep)'}`);
-    console.log(`  LLM Upgrade    : ${doc.llm.configured ? doc.llm.provider : 'none (100% free heuristic mode)'}\n`);
+    console.log(
+      `  Browser        : ${doc.browser.available ? doc.browser.kind : 'Virtual DOM + HTTP Hydration (zero-dep)'}`
+    );
+    console.log(
+      `  LLM Upgrade    : ${doc.llm.configured ? doc.llm.provider : 'none (100% free heuristic mode)'}\n`
+    );
   });
 
 program
@@ -292,7 +329,9 @@ program
 
 program
   .command('init')
-  .description('Auto-configure BrowserUsable MCP in Claude Desktop, Cursor, Windsurf, or VS Code (creates .bak backup).')
+  .description(
+    'Auto-configure BrowserUsable MCP in Claude Desktop, Cursor, Windsurf, or VS Code (creates .bak backup).'
+  )
   .option('--client <client>', 'claude|cursor|windsurf|vscode|all', 'all')
   .action(async (opts) => {
     const home = os.homedir();
@@ -309,18 +348,26 @@ program
         process.platform === 'darwin'
           ? path.join(home, 'Library/Application Support/Claude/claude_desktop_config.json')
           : process.platform === 'win32'
-          ? path.join(process.env.APPDATA ?? home, 'Claude/claude_desktop_config.json')
-          : path.join(home, '.config/Claude/claude_desktop_config.json');
+            ? path.join(process.env.APPDATA ?? home, 'Claude/claude_desktop_config.json')
+            : path.join(home, '.config/Claude/claude_desktop_config.json');
       targets.push({ name: 'Claude Desktop', file: claudePath, key: 'mcpServers' });
     }
     if (want === 'all' || want === 'cursor') {
       targets.push({ name: 'Cursor', file: path.join(home, '.cursor/mcp.json'), key: 'mcpServers' });
     }
     if (want === 'all' || want === 'windsurf') {
-      targets.push({ name: 'Windsurf', file: path.join(home, '.codeium/windsurf/mcp_config.json'), key: 'mcpServers' });
+      targets.push({
+        name: 'Windsurf',
+        file: path.join(home, '.codeium/windsurf/mcp_config.json'),
+        key: 'mcpServers',
+      });
     }
     if (want === 'all' || want === 'vscode') {
-      targets.push({ name: 'VS Code (workspace)', file: path.join(process.cwd(), '.vscode/mcp.json'), key: 'servers' });
+      targets.push({
+        name: 'VS Code (workspace)',
+        file: path.join(process.cwd(), '.vscode/mcp.json'),
+        key: 'servers',
+      });
     }
 
     for (const t of targets) {
@@ -356,7 +403,9 @@ program
 
 program
   .command('doctor')
-  .description('Check Node version, storage backend, browser auto-detection, LLM config, and search providers.')
+  .description(
+    'Check Node version, storage backend, browser auto-detection, LLM config, and search providers.'
+  )
   .action(async () => {
     const engine = await makeEngine();
     try {
@@ -367,16 +416,14 @@ program
   });
 
 const monitorCmd = program.command('monitor').description('Manage page-change monitors.');
-monitorCmd
-  .command('list')
-  .action(async () => {
-    const engine = await makeEngine();
-    try {
-      console.log(JSON.stringify(engine.listMonitors(), null, 2));
-    } finally {
-      engine.close();
-    }
-  });
+monitorCmd.command('list').action(async () => {
+  const engine = await makeEngine();
+  try {
+    console.log(JSON.stringify(engine.listMonitors(), null, 2));
+  } finally {
+    engine.close();
+  }
+});
 monitorCmd
   .command('create <url>')
   .option('-n, --name <name>', 'Monitor name')
@@ -401,16 +448,14 @@ monitorCmd
       engine.close();
     }
   });
-monitorCmd
-  .command('run <id>')
-  .action(async (id) => {
-    const engine = await makeEngine();
-    try {
-      console.log(JSON.stringify(await engine.runMonitor(id), null, 2));
-    } finally {
-      engine.close();
-    }
-  });
+monitorCmd.command('run <id>').action(async (id) => {
+  const engine = await makeEngine();
+  try {
+    console.log(JSON.stringify(await engine.runMonitor(id), null, 2));
+  } finally {
+    engine.close();
+  }
+});
 
 program.parseAsync(process.argv).catch((err) => {
   console.error((err as Error).message);

@@ -84,7 +84,12 @@ export class MonitorService {
 
   update(
     id: string,
-    patch: Partial<Pick<Monitor, 'name' | 'url' | 'intervalSeconds' | 'enabled' | 'onlyMainContent' | 'selector' | 'webhook' | 'tags'>>
+    patch: Partial<
+      Pick<
+        Monitor,
+        'name' | 'url' | 'intervalSeconds' | 'enabled' | 'onlyMainContent' | 'selector' | 'webhook' | 'tags'
+      >
+    >
   ): Monitor | null {
     const existing = this.store.getMonitor(id);
     if (!existing) return null;
@@ -92,7 +97,8 @@ export class MonitorService {
       ...existing,
       ...patch,
       url: patch.url ? normalizeUrl(patch.url) : existing.url,
-      intervalSeconds: patch.intervalSeconds !== undefined ? Math.max(60, patch.intervalSeconds) : existing.intervalSeconds,
+      intervalSeconds:
+        patch.intervalSeconds !== undefined ? Math.max(60, patch.intervalSeconds) : existing.intervalSeconds,
       updatedAt: new Date().toISOString(),
     };
     this.store.saveMonitor(updated);
@@ -189,7 +195,12 @@ export class MonitorService {
         const oldWords = oldMd.split(/\s+/).filter(Boolean).length;
         const newWords = currentMd.split(/\s+/).filter(Boolean).length;
         wordDelta = newWords - oldWords;
-        status = addedLines > 0 && removedLines === 0 ? 'added' : removedLines > 0 && addedLines === 0 ? 'removed' : 'modified';
+        status =
+          addedLines > 0 && removedLines === 0
+            ? 'added'
+            : removedLines > 0 && addedLines === 0
+              ? 'removed'
+              : 'modified';
         summary = `Content ${status}: +${addedLines} / -${removedLines} lines (${wordDelta >= 0 ? '+' : ''}${wordDelta} words).`;
       }
 

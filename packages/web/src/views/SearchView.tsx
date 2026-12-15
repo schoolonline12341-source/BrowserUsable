@@ -55,7 +55,7 @@ export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) =
     { id: 'protein', label: 'UniProt Protein', sample: 'TP53 human' },
   ];
 
-  const webItems = ((data?.data as { web?: Array<Record<string, unknown>> })?.web) ?? [];
+  const webItems = (data?.data as { web?: Array<Record<string, unknown>> })?.web ?? [];
   const devItems = (data?.results as Array<Record<string, unknown>>) ?? [];
   const paperItems = (data?.papers as Array<Record<string, unknown>>) ?? [];
   const protein = data?.protein as Record<string, unknown> | undefined;
@@ -66,7 +66,10 @@ export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) =
         <div className="card-header">
           <div>
             <h2 className="card-title">Free Multi-Source Search Studio</h2>
-            <p className="card-desc">Zero API keys required. Queries open web, GitHub, npm, Stack Overflow, Federal Register, OpenAlex, arXiv &amp; UniProtKB.</p>
+            <p className="card-desc">
+              Zero API keys required. Queries open web, GitHub, npm, Stack Overflow, Federal Register,
+              OpenAlex, arXiv &amp; UniProtKB.
+            </p>
           </div>
         </div>
 
@@ -112,7 +115,16 @@ export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) =
         </div>
 
         {mode === 'web' && (
-          <label className="row" style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-secondary)', gap: 6, cursor: 'pointer' }}>
+          <label
+            className="row"
+            style={{
+              marginTop: 10,
+              fontSize: 12.5,
+              color: 'var(--text-secondary)',
+              gap: 6,
+              cursor: 'pointer',
+            }}
+          >
             <input type="checkbox" checked={scrapeTop} onChange={(e) => setScrapeTop(e.target.checked)} />
             Also scrape full Markdown for each result
           </label>
@@ -126,85 +138,148 @@ export function SearchView({ onSendToScrape }: { onSendToScrape: (url: string) =
           <div className="card-header">
             <h3 className="card-title">Results</h3>
             <div className="row">
-              {Array.isArray(data.providersUsed) && (data.providersUsed as string[]).map((p) => (
-                <span key={p} className="badge badge-blue">{p}</span>
-              ))}
-              {typeof data.durationMs === 'number' && <span className="badge badge-muted tabular">{data.durationMs} ms</span>}
+              {Array.isArray(data.providersUsed) &&
+                (data.providersUsed as string[]).map((p) => (
+                  <span key={p} className="badge badge-blue">
+                    {p}
+                  </span>
+                ))}
+              {typeof data.durationMs === 'number' && (
+                <span className="badge badge-muted tabular">{data.durationMs} ms</span>
+              )}
             </div>
           </div>
 
-          {mode === 'web' && webItems.map((item, idx) => (
-            <div key={idx} className="result-item">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div style={{ flex: 1 }}>
-                  <a href={String(item.url)} target="_blank" rel="noreferrer" style={{ fontWeight: 600, fontSize: 14 }}>
-                    {String(item.title)} <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
-                  </a>
-                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{String(item.url)}</div>
-                  <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>{String(item.description || '')}</p>
-                </div>
-                <button className="btn btn-sm" onClick={() => onSendToScrape(String(item.url))}>
-                  Scrape <ArrowRight size={12} />
-                </button>
-              </div>
-              <div className="row" style={{ marginTop: 8 }}>
-                {Array.isArray(item.providers) && (item.providers as string[]).map((p) => <span key={p} className="badge badge-muted">{p}</span>)}
-              </div>
-              {typeof item.markdown === 'string' && (
-                <pre className="code-block" style={{ marginTop: 8, maxHeight: 160 }}>{item.markdown.slice(0, 1200)}</pre>
-              )}
-            </div>
-          ))}
-
-          {(mode === 'developer' || mode === 'gov') && devItems.map((item, idx) => (
-            <div key={idx} className="result-item">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div style={{ flex: 1 }}>
-                  <div className="row" style={{ gap: 6, marginBottom: 4 }}>
-                    <span className="badge badge-orange">{String(item.source)}</span>
-                    {item.stars !== undefined && <span className="badge badge-amber tabular">★ {String(item.stars)}</span>}
-                    {typeof item.language === 'string' && <span className="badge badge-muted">{item.language}</span>}
-                    {typeof item.agency === 'string' && <span className="badge badge-muted">{item.agency}</span>}
-                    {typeof item.publicationDate === 'string' && <span className="badge badge-muted tabular">{item.publicationDate}</span>}
+          {mode === 'web' &&
+            webItems.map((item, idx) => (
+              <div key={idx} className="result-item">
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1 }}>
+                    <a
+                      href={String(item.url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ fontWeight: 600, fontSize: 14 }}
+                    >
+                      {String(item.title)} <ExternalLink size={12} style={{ verticalAlign: 'middle' }} />
+                    </a>
+                    <div
+                      className="mono"
+                      style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}
+                    >
+                      {String(item.url)}
+                    </div>
+                    <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
+                      {String(item.description || '')}
+                    </p>
                   </div>
-                  <a href={String(item.url)} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
-                    {String(item.title)}
-                  </a>
-                  <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>{String(item.snippet || '')}</p>
+                  <button className="btn btn-sm" onClick={() => onSendToScrape(String(item.url))}>
+                    Scrape <ArrowRight size={12} />
+                  </button>
                 </div>
-                <button className="btn btn-sm" onClick={() => onSendToScrape(String(item.url))}>
-                  Scrape <ArrowRight size={12} />
-                </button>
+                <div className="row" style={{ marginTop: 8 }}>
+                  {Array.isArray(item.providers) &&
+                    (item.providers as string[]).map((p) => (
+                      <span key={p} className="badge badge-muted">
+                        {p}
+                      </span>
+                    ))}
+                </div>
+                {typeof item.markdown === 'string' && (
+                  <pre className="code-block" style={{ marginTop: 8, maxHeight: 160 }}>
+                    {item.markdown.slice(0, 1200)}
+                  </pre>
+                )}
               </div>
-            </div>
-          ))}
+            ))}
 
-          {mode === 'papers' && paperItems.map((p, idx) => (
-            <div key={idx} className="result-item">
-              <div className="row" style={{ gap: 6, marginBottom: 4 }}>
-                <span className="badge badge-blue">{String(p.source)}</span>
-                {p.year !== undefined && <span className="badge badge-muted tabular">{String(p.year)}</span>}
-                {p.citedByCount !== undefined && <span className="badge badge-green tabular">{String(p.citedByCount)} citations</span>}
-                {Boolean(p.openAccess) && <span className="badge badge-orange">Open Access</span>}
+          {(mode === 'developer' || mode === 'gov') &&
+            devItems.map((item, idx) => (
+              <div key={idx} className="result-item">
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1 }}>
+                    <div className="row" style={{ gap: 6, marginBottom: 4 }}>
+                      <span className="badge badge-orange">{String(item.source)}</span>
+                      {item.stars !== undefined && (
+                        <span className="badge badge-amber tabular">★ {String(item.stars)}</span>
+                      )}
+                      {typeof item.language === 'string' && (
+                        <span className="badge badge-muted">{item.language}</span>
+                      )}
+                      {typeof item.agency === 'string' && (
+                        <span className="badge badge-muted">{item.agency}</span>
+                      )}
+                      {typeof item.publicationDate === 'string' && (
+                        <span className="badge badge-muted tabular">{item.publicationDate}</span>
+                      )}
+                    </div>
+                    <a href={String(item.url)} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
+                      {String(item.title)}
+                    </a>
+                    <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
+                      {String(item.snippet || '')}
+                    </p>
+                  </div>
+                  <button className="btn btn-sm" onClick={() => onSendToScrape(String(item.url))}>
+                    Scrape <ArrowRight size={12} />
+                  </button>
+                </div>
               </div>
-              <a href={String(p.url)} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{String(p.title)}</a>
-              {Array.isArray(p.authors) && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{(p.authors as string[]).join(', ')}</div>}
-              {typeof p.abstract === 'string' && <p style={{ margin: '6px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>{p.abstract.slice(0, 400)}{p.abstract.length > 400 ? '...' : ''}</p>}
-            </div>
-          ))}
+            ))}
+
+          {mode === 'papers' &&
+            paperItems.map((p, idx) => (
+              <div key={idx} className="result-item">
+                <div className="row" style={{ gap: 6, marginBottom: 4 }}>
+                  <span className="badge badge-blue">{String(p.source)}</span>
+                  {p.year !== undefined && (
+                    <span className="badge badge-muted tabular">{String(p.year)}</span>
+                  )}
+                  {p.citedByCount !== undefined && (
+                    <span className="badge badge-green tabular">{String(p.citedByCount)} citations</span>
+                  )}
+                  {Boolean(p.openAccess) && <span className="badge badge-orange">Open Access</span>}
+                </div>
+                <a href={String(p.url)} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
+                  {String(p.title)}
+                </a>
+                {Array.isArray(p.authors) && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    {(p.authors as string[]).join(', ')}
+                  </div>
+                )}
+                {typeof p.abstract === 'string' && (
+                  <p style={{ margin: '6px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    {p.abstract.slice(0, 400)}
+                    {p.abstract.length > 400 ? '...' : ''}
+                  </p>
+                )}
+              </div>
+            ))}
 
           {mode === 'protein' && protein && (
             <div>
-              <h3 style={{ marginTop: 0 }}>{String(protein.name)} <span className="badge badge-blue">{String(protein.accession)}</span></h3>
-              <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{String(protein.organism)} · {String(protein.length)} aa · Genes: {Array.isArray(protein.geneNames) ? (protein.geneNames as string[]).join(', ') : ''}</p>
+              <h3 style={{ marginTop: 0 }}>
+                {String(protein.name)} <span className="badge badge-blue">{String(protein.accession)}</span>
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                {String(protein.organism)} · {String(protein.length)} aa · Genes:{' '}
+                {Array.isArray(protein.geneNames) ? (protein.geneNames as string[]).join(', ') : ''}
+              </p>
               {typeof protein.function === 'string' && <p style={{ fontSize: 13 }}>{protein.function}</p>}
               <pre className="code-block">{JSON.stringify(protein, null, 2)}</pre>
             </div>
           )}
 
-          {mode === 'web' && webItems.length === 0 && <div className="empty-state">No results returned (check network access or query).</div>}
-          {(mode === 'developer' || mode === 'gov') && devItems.length === 0 && <div className="empty-state">No results returned.</div>}
-          {mode === 'papers' && paperItems.length === 0 && <div className="empty-state">No papers returned.</div>}
+          {mode === 'web' && webItems.length === 0 && (
+            <div className="empty-state">No results returned (check network access or query).</div>
+          )}
+          {(mode === 'developer' || mode === 'gov') && devItems.length === 0 && (
+            <div className="empty-state">No results returned.</div>
+          )}
+          {mode === 'papers' && paperItems.length === 0 && (
+            <div className="empty-state">No papers returned.</div>
+          )}
         </div>
       )}
     </div>

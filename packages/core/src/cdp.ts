@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { assertSafeUrl } from './security.js';
 
 /**
  * Zero-dependency raw Chrome DevTools Protocol (CDP) client built on Node 22's
@@ -32,6 +33,7 @@ export class RawCdpClient {
   private ws: WebSocket;
   private nextId = 1;
   private pending = new Map<number, PendingCommand>();
+  private eventListeners = new Map<string, Array<(params: Record<string, unknown>) => void>>();
   private closed = false;
   private proc: ChildProcess | null = null;
   private userDataDir: string | null = null;
@@ -45,6 +47,8 @@ export class RawCdpClient {
       try {
         const msg = JSON.parse(String(ev.data)) as {
           id?: number;
+          method?: string;
+          params?: Record<string, unknown>;
           result?: Record<string, unknown>;
           error?: { message?: string };
         };
@@ -55,6 +59,12 @@ export class RawCdpClient {
             this.pending.delete(msg.id);
             if (msg.error) p.reject(new Error(`CDP error: ${msg.error.message ?? 'unknown'}`));
             else p.resolve(msg.result ?? {});
+          }
+        } else if (typeof msg.method === 'string') {
+          const listeners = this.eventListeners.get(msg.method);
+          if (listeners) {
+            const params = msg.params ?? {};
+            for (const fn of listeners) fn(params);
           }
         }
       } catch {
@@ -72,7 +82,12 @@ export class RawCdpClient {
     });
   }
 
-  static async connect(wsUrl: string, timeoutMs = 10_000, proc: ChildProcess | null = null, userDataDir: string | null = null): Promise<RawCdpClient> {
+  static async connect(
+    wsUrl: string,
+    timeoutMs = 10_000,
+    proc: ChildProcess | null = null,
+    userDataDir: string | null = null
+  ): Promise<RawCdpClient> {
     if (typeof WebSocket === 'undefined') {
       throw new Error('Global WebSocket not available (requires Node.js >= 22)');
     }
@@ -103,9 +118,14 @@ export class RawCdpClient {
     const listRes = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!listRes.ok) throw new Error(`CDP /json/list returned HTTP ${listRes.status}`);
     const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
-    const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl) ?? targets.find((t) => t.webSocketDebuggerUrl);
+    const pageTarget =
+      targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl) ??
+      targets.find((t) => t.webSocketDebuggerUrl);
     if (!pageTarget?.webSocketDebuggerUrl) {
-      const newRes = await fetch(`${base}/json/new?about:blank`, { method: 'PUT', signal: AbortSignal.timeout(timeoutMs) });
+      const newRes = await fetch(`${base}/json/new?about:blank`, {
+        method: 'PUT',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
       const created = (await newRes.json()) as { webSocketDebuggerUrl?: string };
       if (!created.webSocketDebuggerUrl) throw new Error('No debuggable CDP page target found');
       return RawCdpClient.connect(created.webSocketDebuggerUrl, timeoutMs);
@@ -178,7 +198,11 @@ export class RawCdpClient {
     }
   }
 
-  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<Record<string, unknown>> {
+  send(
+    method: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 15_000
+  ): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new Error('CDP client is closed'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -189,6 +213,31 @@ export class RawCdpClient {
       this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
+  }
+
+  on(method: string, listener: (params: Record<string, unknown>) => void): void {
+    const arr = this.eventListeners.get(method) ?? [];
+    arr.push(listener);
+    this.eventListeners.set(method, arr);
+  }
+
+  /** Enables CDP Fetch interception to block SSRF redirects/subrequests before Chrome sends them. */
+  async enableSsrfGuard(allowPrivateNetwork = false): Promise<void> {
+    this.on('Fetch.requestPaused', (params) => {
+      const requestId = typeof params.requestId === 'string' ? params.requestId : '';
+      const req = params.request as { url?: string } | undefined;
+      const url = req?.url ?? '';
+      if (!requestId) return;
+      if (!/^https?:/i.test(url)) {
+        void this.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+        return;
+      }
+      void assertSafeUrl(url, { allowPrivateNetwork })
+        .then(() => this.send('Fetch.continueRequest', { requestId }))
+        .catch(() => this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }))
+        .catch(() => undefined);
+    });
+    await this.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   }
 
   async enableDefaults(): Promise<void> {
@@ -279,6 +328,7 @@ export async function renderWithRawCdp(options: {
   executablePath?: string;
   waitFor?: number;
   wantScreenshot?: boolean;
+  allowPrivateNetwork?: boolean;
 }): Promise<{ html: string; url: string; statusCode: number; screenshotBase64?: string } | null> {
   let client: RawCdpClient | null = null;
   try {
@@ -290,6 +340,7 @@ export async function renderWithRawCdp(options: {
       return null;
     }
     await client.enableDefaults();
+    await client.enableSsrfGuard(options.allowPrivateNetwork);
     await client.navigate(options.url, options.waitFor ?? 400);
     const { html, url } = await client.getContent();
     const screenshotBase64 = options.wantScreenshot ? await client.screenshotPngBase64() : undefined;

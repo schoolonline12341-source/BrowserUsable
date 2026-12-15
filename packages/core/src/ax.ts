@@ -187,11 +187,7 @@ export function buildIndexedState(
 
     let label = compactText(
       el.attr('aria-label') ||
-        (isPassword
-          ? ''
-          : tag === 'input' || tag === 'textarea'
-          ? el.attr('value')
-          : el.text()) ||
+        (isPassword ? '' : tag === 'input' || tag === 'textarea' ? el.attr('value') : el.text()) ||
         el.attr('title') ||
         placeholder ||
         '',
@@ -263,7 +259,10 @@ export function buildIndexedState(
     lines.push(`Headings: ${headings.slice(0, 6).join(' | ')}`);
   }
   if (options.includeContextText) {
-    const preview = compactText($('main, article, body').first().clone().find('script, style, nav, footer').remove().end().text(), 450);
+    const preview = compactText(
+      $('main, article, body').first().clone().find('script, style, nav, footer').remove().end().text(),
+      450
+    );
     if (preview) lines.push(`Context: ${preview}`);
   }
   lines.push('');

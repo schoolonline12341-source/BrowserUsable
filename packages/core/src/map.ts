@@ -10,7 +10,10 @@ import type { BrowserUsableStore } from './store.js';
 import type { BrowserUsableConfig, MapLink, MapOptions, MapResult } from './types.js';
 
 function scoreUrlRelevance(url: string, title: string | undefined, query: string): number {
-  const qTerms = query.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+  const qTerms = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
   if (qTerms.length === 0) return 0;
   const hayUrl = url.toLowerCase();
   const hayTitle = (title ?? '').toLowerCase();
@@ -35,7 +38,12 @@ export class MapperService {
     private readonly store: BrowserUsableStore
   ) {}
 
-  private isSameScope(candidate: string, baseHost: string, baseRoot: string, includeSubdomains: boolean): boolean {
+  private isSameScope(
+    candidate: string,
+    baseHost: string,
+    baseRoot: string,
+    includeSubdomains: boolean
+  ): boolean {
     try {
       const u = new URL(candidate);
       const host = u.hostname.toLowerCase();
@@ -115,12 +123,18 @@ export class MapperService {
             typeof linkObj === 'string'
               ? linkObj
               : linkObj && typeof linkObj === 'object'
-              ? String((linkObj as Record<string, unknown>)['@_href'] ?? '')
-              : '';
+                ? String((linkObj as Record<string, unknown>)['@_href'] ?? '')
+                : '';
           if (href && /^https?:\/\//.test(href) && !out.has(href)) {
             out.set(href, {
               url: href,
-              title: rec.title ? String(typeof rec.title === 'object' ? (rec.title as Record<string, unknown>)['#text'] ?? '' : rec.title) : undefined,
+              title: rec.title
+                ? String(
+                    typeof rec.title === 'object'
+                      ? ((rec.title as Record<string, unknown>)['#text'] ?? '')
+                      : rec.title
+                  )
+                : undefined,
               source: 'feed',
             });
           }
@@ -163,7 +177,13 @@ export class MapperService {
       try {
         const norm = sanitizeUrlForPattern(candidate, ignoreQuery);
         if (!this.isSameScope(norm, baseHost, baseRoot, includeSubdomains)) return;
-        if (!isUrlAllowedByPolicy(norm, { allowedDomains: options.allowedDomains, prohibitedDomains: options.prohibitedDomains })) return;
+        if (
+          !isUrlAllowedByPolicy(norm, {
+            allowedDomains: options.allowedDomains,
+            prohibitedDomains: options.prohibitedDomains,
+          })
+        )
+          return;
         if (!matchesPathFilters(norm, options.includePaths, options.excludePaths)) return;
         const existing = rawFound.get(norm);
         if (!existing || (!existing.title && entry.title)) {
@@ -181,7 +201,11 @@ export class MapperService {
       for (const path of ['/llms.txt', '/llms-full.txt']) {
         const candidateUrl = `${origin}${path}`;
         try {
-          const r = await this.fetcher.fetch(candidateUrl, { timeoutMs: 4000, retries: 0, skipRateLimit: true });
+          const r = await this.fetcher.fetch(candidateUrl, {
+            timeoutMs: 4000,
+            retries: 0,
+            skipRateLimit: true,
+          });
           if (r.statusCode === 200 && r.text.length > 20 && !r.contentType.toLowerCase().includes('html')) {
             if (path === '/llms.txt') llmsTxtUrl = r.finalUrl;
             else llmsFullTxtUrl = r.finalUrl;
@@ -212,7 +236,11 @@ export class MapperService {
         const policy = await this.robots.getPolicy(
           origin,
           async (robotsUrl) => {
-            const r = await this.fetcher.fetch(robotsUrl, { timeoutMs: 5000, retries: 0, skipRateLimit: true });
+            const r = await this.fetcher.fetch(robotsUrl, {
+              timeoutMs: 5000,
+              retries: 0,
+              skipRateLimit: true,
+            });
             return r.statusCode === 200 ? r.text : null;
           },
           this.config.defaultUserAgent
@@ -250,11 +278,18 @@ export class MapperService {
         crawled.add(key);
 
         try {
-          const res = await this.fetcher.fetch(current.url, { timeoutMs: options.timeout ?? 15_000, retries: 1 });
+          const res = await this.fetcher.fetch(current.url, {
+            timeoutMs: options.timeout ?? 15_000,
+            retries: 1,
+          });
           if (res.statusCode >= 400 || !res.contentType.toLowerCase().includes('html')) continue;
           const $ = cheerio.load(res.text);
           const pageTitle = $('title').first().text().trim() || undefined;
-          addCandidate(res.finalUrl, { url: res.finalUrl, title: pageTitle, source: current.depth === 0 ? 'seed' : 'html' });
+          addCandidate(res.finalUrl, {
+            url: res.finalUrl,
+            title: pageTitle,
+            source: current.depth === 0 ? 'seed' : 'html',
+          });
 
           // Discover RSS/Atom <link rel="alternate"> feeds and fetch them after HTML scan
           $('link[rel="alternate"]').each((_, el) => {

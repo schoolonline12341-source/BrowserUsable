@@ -89,7 +89,9 @@ export class CrawlerService {
   listActive(): CrawlJob[] {
     return this.store
       .listJobs('crawl', 50)
-      .filter((j): j is CrawlJob => j.type === 'crawl' && (j.status === 'pending' || j.status === 'scraping'));
+      .filter(
+        (j): j is CrawlJob => j.type === 'crawl' && (j.status === 'pending' || j.status === 'scraping')
+      );
   }
 
   cancel(id: string): boolean {
@@ -129,10 +131,10 @@ export class CrawlerService {
     const seedPathPrefix = opts.crawlEntireDomain
       ? '/'
       : seed.pathname.endsWith('/')
-      ? seed.pathname
-      : seed.pathname.includes('/')
-      ? seed.pathname.slice(0, seed.pathname.lastIndexOf('/') + 1)
-      : '/';
+        ? seed.pathname
+        : seed.pathname.includes('/')
+          ? seed.pathname.slice(0, seed.pathname.lastIndexOf('/') + 1)
+          : '/';
 
     const visited = new Set<string>();
     const seenSimHashes: string[] = [];
@@ -141,7 +143,9 @@ export class CrawlerService {
 
     const canEnqueue = (candidate: string, depth: number): boolean => {
       if (depth > maxDepth) return false;
-      if (/\.(png|jpe?g|gif|webp|svg|ico|zip|gz|tar|mp4|mp3|avi|woff2?|ttf|css|js|exe|dmg)$/i.test(candidate)) {
+      if (
+        /\.(png|jpe?g|gif|webp|svg|ico|zip|gz|tar|mp4|mp3|avi|woff2?|ttf|css|js|exe|dmg)$/i.test(candidate)
+      ) {
         return false;
       }
       let u: URL;
@@ -156,11 +160,21 @@ export class CrawlerService {
         const sameHost = host === seedHost;
         const sameRoot = allowSubdomains && getRootDomain(host) === seedRoot;
         if (!sameHost && !sameRoot) return false;
-        if (!opts.crawlEntireDomain && sameHost && seedPathPrefix !== '/' && !u.pathname.startsWith(seedPathPrefix)) {
+        if (
+          !opts.crawlEntireDomain &&
+          sameHost &&
+          seedPathPrefix !== '/' &&
+          !u.pathname.startsWith(seedPathPrefix)
+        ) {
           return false;
         }
       }
-      if (!isUrlAllowedByPolicy(candidate, { allowedDomains: opts.allowedDomains, prohibitedDomains: opts.prohibitedDomains })) {
+      if (
+        !isUrlAllowedByPolicy(candidate, {
+          allowedDomains: opts.allowedDomains,
+          prohibitedDomains: opts.prohibitedDomains,
+        })
+      ) {
         return false;
       }
       if (!matchesPathFilters(candidate, opts.includePaths, opts.excludePaths)) return false;
@@ -210,7 +224,9 @@ export class CrawlerService {
         if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
 
         const baseFormats = opts.scrapeOptions?.formats ?? ['markdown'];
-        const formatsWithLinks = baseFormats.includes('links') ? baseFormats : [...baseFormats, 'links' as const];
+        const formatsWithLinks = baseFormats.includes('links')
+          ? baseFormats
+          : [...baseFormats, 'links' as const];
 
         const res = await this.scraper.scrape({
           ...opts.scrapeOptions,

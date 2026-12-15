@@ -1,7 +1,10 @@
+import { getDomain } from 'tldts';
+
 /**
  * RFC 6265-style domain/path/secure-scoped cookie jar for BrowserUsable sessions & profiles.
  * Prevents cross-domain cookie leakage (e.g. cookies from 127.0.0.1 are never sent to localhost
- * or third-party hosts, and a response cannot set cookies for a domain it does not own).
+ * or third-party hosts, and a response cannot set cookies for a domain it does not own or for a
+ * public suffix such as "com" or "co.uk").
  */
 
 export interface StoredCookie {
@@ -25,7 +28,10 @@ function defaultCookiePath(urlPath: string): string {
 
 function domainMatches(requestHost: string, cookieDomain: string, hostOnly: boolean): boolean {
   const req = requestHost.toLowerCase().replace(/^\[|\]$/g, '');
-  const dom = cookieDomain.toLowerCase().replace(/^\./, '').replace(/^\[|\]$/g, '');
+  const dom = cookieDomain
+    .toLowerCase()
+    .replace(/^\./, '')
+    .replace(/^\[|\]$/g, '');
   if (!dom) return false;
   if (hostOnly) return req === dom;
   if (req === dom) return true;
@@ -85,12 +91,13 @@ export function mergeSetCookies(
   }
   const respHost = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const now = Date.now();
-  const jar = normalizeCookieJar(existing, responseUrl).filter(
-    (c) => !c.expiresAt || c.expiresAt > now
-  );
+  const jar = normalizeCookieJar(existing, responseUrl).filter((c) => !c.expiresAt || c.expiresAt > now);
 
   for (const line of setCookies) {
-    const segments = line.split(';').map((s) => s.trim()).filter(Boolean);
+    const segments = line
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
     if (segments.length === 0) continue;
     const eq = segments[0].indexOf('=');
     if (eq <= 0) continue;
@@ -112,7 +119,16 @@ export function mergeSetCookies(
       const attrVal = attrEq === -1 ? '' : attr.slice(attrEq + 1).trim();
 
       if (attrName === 'domain' && attrVal) {
-        const cleaned = attrVal.toLowerCase().replace(/^\./, '').replace(/^\[|\]$/g, '');
+        const cleaned = attrVal
+          .toLowerCase()
+          .replace(/^\./, '')
+          .replace(/^\[|\]$/g, '');
+        // Reject public-suffix Domain attributes (e.g. Domain=com, Domain=co.uk, Domain=github.io)
+        const isIp = /^[\d.]+$/.test(cleaned) || cleaned.includes(':');
+        if (!isIp && cleaned !== 'localhost' && getDomain(cleaned, { allowPrivateDomains: true }) === null) {
+          domain = '';
+          break;
+        }
         // Reject cookie tossing: response host must domain-match the requested Domain attribute
         if (!domainMatches(respHost, cleaned, false)) {
           domain = '';
@@ -141,9 +157,7 @@ export function mergeSetCookies(
 
     if (!domain) continue;
 
-    const idx = jar.findIndex(
-      (c) => c.name === name && c.domain === domain && c.path === path
-    );
+    const idx = jar.findIndex((c) => c.name === name && c.domain === domain && c.path === path);
     if (expired) {
       if (idx !== -1) jar.splice(idx, 1);
       continue;
@@ -157,10 +171,7 @@ export function mergeSetCookies(
   return jar;
 }
 
-export function formatCookieHeaderForUrl(
-  jar: LegacyOrScopedCookies | undefined,
-  requestUrl: string
-): string {
+export function formatCookieHeaderForUrl(jar: LegacyOrScopedCookies | undefined, requestUrl: string): string {
   let u: URL;
   try {
     u = new URL(requestUrl);
@@ -189,11 +200,7 @@ export function summarizeCookieJar(jar: LegacyOrScopedCookies | undefined): {
   cookieNames: string[];
   cookieDomains: string[];
 } {
-  const list = Array.isArray(jar)
-    ? jar
-    : jar
-    ? Object.keys(jar).map((name) => ({ name, domain: '' }))
-    : [];
+  const list = Array.isArray(jar) ? jar : jar ? Object.keys(jar).map((name) => ({ name, domain: '' })) : [];
   return {
     cookieCount: list.length,
     cookieNames: [...new Set(list.map((c) => c.name))],

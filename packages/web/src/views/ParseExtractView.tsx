@@ -88,14 +88,22 @@ export function ParseExtractView() {
         <div className="card">
           <div className="card-header">
             <div>
-              <h2 className="card-title"><FileText size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Document Parser</h2>
-              <p className="card-desc">Parse PDF, DOCX, CSV, TSV, JSON, XML, RSS, Atom, HTML, Markdown, or text locally.</p>
+              <h2 className="card-title">
+                <FileText size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                Document Parser
+              </h2>
+              <p className="card-desc">
+                Parse PDF, DOCX, CSV, TSV, JSON, XML, RSS, Atom, HTML, Markdown, or text locally.
+              </p>
             </div>
           </div>
 
           <div
             className={`dropzone ${dragover ? 'dragover' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setDragover(true); }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragover(true);
+            }}
             onDragLeave={() => setDragover(false)}
             onDrop={(e) => {
               e.preventDefault();
@@ -107,7 +115,9 @@ export function ParseExtractView() {
           >
             <Upload size={22} style={{ color: 'var(--accent)', marginBottom: 8 }} />
             <div style={{ fontWeight: 600 }}>Drop a document here or click to upload</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>PDF · DOCX · CSV · TSV · JSON · XML/RSS · HTML · MD · TXT (max 25 MB)</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
+              PDF · DOCX · CSV · TSV · JSON · XML/RSS · HTML · MD · TXT (max 25 MB)
+            </div>
             <input
               ref={fileInputRef}
               type="file"
@@ -120,7 +130,12 @@ export function ParseExtractView() {
           </div>
 
           <form className="row" style={{ marginTop: 12 }} onSubmit={parseFromUrl}>
-            <input className="input flex-1 mono" placeholder="Or parse from URL (e.g. https://.../doc.pdf)" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <input
+              className="input flex-1 mono"
+              placeholder="Or parse from URL (e.g. https://.../doc.pdf)"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
             <button className="btn btn-primary" type="submit" disabled={loading}>
               {loading ? <Loader2 size={14} className="spin" /> : null}
               Parse URL
@@ -136,8 +151,12 @@ export function ParseExtractView() {
               <div className="row">
                 <span className="badge badge-orange">{String(parsed.format)}</span>
                 <span className="badge badge-muted tabular">{String(meta?.wordCount ?? 0)} words</span>
-                <span className="badge badge-muted tabular">~{String(meta?.estimatedTokens ?? 0)} tokens</span>
-                {meta?.pages !== undefined && <span className="badge badge-blue tabular">{String(meta.pages)} pages</span>}
+                <span className="badge badge-muted tabular">
+                  ~{String(meta?.estimatedTokens ?? 0)} tokens
+                </span>
+                {meta?.pages !== undefined && (
+                  <span className="badge badge-blue tabular">{String(meta.pages)} pages</span>
+                )}
               </div>
             </div>
             <pre className="code-block">{String(parsed.markdown ?? '')}</pre>
@@ -149,18 +168,34 @@ export function ParseExtractView() {
         <form className="card" onSubmit={runExtract}>
           <div className="card-header">
             <div>
-              <h2 className="card-title"><Sparkles size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Structured Schema Extractor</h2>
-              <p className="card-desc">Free JSON-LD / table / meta / regex extraction. Auto-upgrades with Ollama, OpenAI, or Anthropic.</p>
+              <h2 className="card-title">
+                <Sparkles size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                Structured Schema Extractor
+              </h2>
+              <p className="card-desc">
+                Free JSON-LD / table / meta / regex extraction. Auto-upgrades with Ollama, OpenAI, or
+                Anthropic.
+              </p>
             </div>
           </div>
           <div className="row" style={{ marginBottom: 10 }}>
-            <input className="input flex-1 mono" value={extractUrl} onChange={(e) => setExtractUrl(e.target.value)} placeholder="https://example.com" />
+            <input
+              className="input flex-1 mono"
+              value={extractUrl}
+              onChange={(e) => setExtractUrl(e.target.value)}
+              placeholder="https://example.com"
+            />
             <button className="btn btn-primary" type="submit" disabled={loading}>
               {loading ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
               Extract
             </button>
           </div>
-          <textarea className="textarea" style={{ minHeight: 165 }} value={schemaText} onChange={(e) => setSchemaText(e.target.value)} />
+          <textarea
+            className="textarea"
+            style={{ minHeight: 165 }}
+            value={schemaText}
+            onChange={(e) => setSchemaText(e.target.value)}
+          />
         </form>
 
         {extracted && (
@@ -168,7 +203,9 @@ export function ParseExtractView() {
             <div className="card-header">
               <div className="row">
                 <span className="badge badge-green">mode: {String(extracted.mode)}</span>
-                {typeof extracted.llmProvider === 'string' && <span className="badge badge-blue">{extracted.llmProvider}</span>}
+                {typeof extracted.llmProvider === 'string' && (
+                  <span className="badge badge-blue">{extracted.llmProvider}</span>
+                )}
                 <span className="badge badge-muted tabular">{String(extracted.durationMs)} ms</span>
               </div>
             </div>

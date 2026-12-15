@@ -27,7 +27,10 @@ import { UsageView } from './views/UsageView';
 
 type TabId = 'scrape' | 'search' | 'crawl' | 'parse' | 'agent' | 'interact' | 'monitors' | 'mcp' | 'usage';
 
-const NAV_GROUPS: Array<{ label: string; items: Array<{ id: TabId; label: string; icon: React.ReactNode }> }> = [
+const NAV_GROUPS: Array<{
+  label: string;
+  items: Array<{ id: TabId; label: string; icon: React.ReactNode }>;
+}> = [
   {
     label: 'Playground',
     items: [
@@ -80,7 +83,9 @@ export default function App() {
     <div className="app-shell">
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand">
-          <div className="brand-mark"><Compass size={17} /></div>
+          <div className="brand-mark">
+            <Compass size={17} />
+          </div>
           <div style={{ flex: 1 }}>
             <span className="brand-name">BrowserUsable</span>
             <span className="brand-sub">Local Web &amp; MCP Workbench</span>

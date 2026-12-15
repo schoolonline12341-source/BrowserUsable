@@ -11,7 +11,13 @@ interface MapLink {
 
 interface CrawlPage {
   markdown?: string;
-  metadata: { url: string; title?: string; wordCount: number; tokenSavingsPercent: number; statusCode: number };
+  metadata: {
+    url: string;
+    title?: string;
+    wordCount: number;
+    tokenSavingsPercent: number;
+    statusCode: number;
+  };
 }
 
 export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string) => void }) {
@@ -26,7 +32,13 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [mapResult, setMapResult] = useState<{ links: MapLink[]; total: number; sources: Record<string, number>; llmsTxtUrl?: string; durationMs: number } | null>(null);
+  const [mapResult, setMapResult] = useState<{
+    links: MapLink[];
+    total: number;
+    sources: Record<string, number>;
+    llmsTxtUrl?: string;
+    durationMs: number;
+  } | null>(null);
 
   const [crawlId, setCrawlId] = useState<string | null>(null);
   const [crawlStatus, setCrawlStatus] = useState<string>('');
@@ -40,7 +52,14 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
     setLoading(true);
     setError('');
     try {
-      const res = await apiFetch<{ success: boolean; links: MapLink[]; total: number; sources: Record<string, number>; llmsTxtUrl?: string; durationMs: number }>('/api/v1/map', {
+      const res = await apiFetch<{
+        success: boolean;
+        links: MapLink[];
+        total: number;
+        sources: Record<string, number>;
+        llmsTxtUrl?: string;
+        durationMs: number;
+      }>('/api/v1/map', {
         method: 'POST',
         body: JSON.stringify({
           url: url.trim(),
@@ -85,7 +104,12 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
       const es = new EventSource(`/api/v1/crawl/${started.id}/stream`);
       esRef.current = es;
       es.addEventListener('page', (ev) => {
-        const d = JSON.parse((ev as MessageEvent).data) as { completed: number; total: number; skipped: number; page?: CrawlPage };
+        const d = JSON.parse((ev as MessageEvent).data) as {
+          completed: number;
+          total: number;
+          skipped: number;
+          page?: CrawlPage;
+        };
         setCrawlStats({ completed: d.completed, total: d.total, skipped: d.skipped });
         if (d.page) {
           setCrawlPages((prev) => [...prev, d.page!]);
@@ -93,7 +117,12 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
         }
       });
       es.addEventListener('done', (ev) => {
-        const d = JSON.parse((ev as MessageEvent).data) as { status: string; completed: number; total: number; skipped: number };
+        const d = JSON.parse((ev as MessageEvent).data) as {
+          status: string;
+          completed: number;
+          total: number;
+          skipped: number;
+        };
         setCrawlStatus(d.status);
         setCrawlStats({ completed: d.completed, total: d.total ?? d.completed, skipped: d.skipped ?? 0 });
         setLoading(false);
@@ -123,7 +152,9 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
       <form className="card" onSubmit={mode === 'map' ? runMap : runCrawl}>
         <div className="card-header">
           <div>
-            <h2 className="card-title">{mode === 'map' ? 'Site URL Mapper' : 'Live Streaming Site Crawler'}</h2>
+            <h2 className="card-title">
+              {mode === 'map' ? 'Site URL Mapper' : 'Live Streaming Site Crawler'}
+            </h2>
             <p className="card-desc">
               {mode === 'map'
                 ? 'Instantly discover URLs via robots.txt, sitemap.xml (.gz supported), RSS/Atom feeds, and HTML links.'
@@ -131,22 +162,47 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
             </p>
           </div>
           <div className="row">
-            <button type="button" className={`pill ${mode === 'map' ? 'selected' : ''}`} onClick={() => setMode('map')}>
+            <button
+              type="button"
+              className={`pill ${mode === 'map' ? 'selected' : ''}`}
+              onClick={() => setMode('map')}
+            >
               <MapIcon size={13} /> Map Site
             </button>
-            <button type="button" className={`pill ${mode === 'crawl' ? 'selected' : ''}`} onClick={() => setMode('crawl')}>
+            <button
+              type="button"
+              className={`pill ${mode === 'crawl' ? 'selected' : ''}`}
+              onClick={() => setMode('crawl')}
+            >
               <GitBranch size={13} /> Crawl Site
             </button>
           </div>
         </div>
 
         <div className="row" style={{ marginBottom: 12 }}>
-          <input className="input flex-1 mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://docs.example.com" />
+          <input
+            className="input flex-1 mono"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://docs.example.com"
+          />
           {mode === 'map' && (
-            <input className="input" style={{ width: 180 }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rank by keyword..." />
+            <input
+              className="input"
+              style={{ width: 180 }}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rank by keyword..."
+            />
           )}
           <button className="btn btn-primary" type="submit" disabled={loading}>
-            {loading ? <Loader2 size={15} className="spin" /> : mode === 'map' ? <MapIcon size={15} /> : <GitBranch size={15} />}
+            {loading ? (
+              <Loader2 size={15} className="spin" />
+            ) : mode === 'map' ? (
+              <MapIcon size={15} />
+            ) : (
+              <GitBranch size={15} />
+            )}
             {mode === 'map' ? 'Map URLs' : 'Start Crawl'}
           </button>
           {mode === 'crawl' && loading && crawlId && (
@@ -159,24 +215,65 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
         <div className="grid-3">
           <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             Limit
-            <input className="input tabular" style={{ width: '100%', marginTop: 4 }} type="number" min={1} max={500} value={limit} onChange={(e) => setLimit(Number(e.target.value) || 10)} />
+            <input
+              className="input tabular"
+              style={{ width: '100%', marginTop: 4 }}
+              type="number"
+              min={1}
+              max={500}
+              value={limit}
+              onChange={(e) => setLimit(Number(e.target.value) || 10)}
+            />
           </label>
           <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             Max Depth
-            <input className="input tabular" style={{ width: '100%', marginTop: 4 }} type="number" min={0} max={6} value={maxDepth} onChange={(e) => setMaxDepth(Number(e.target.value) || 1)} />
+            <input
+              className="input tabular"
+              style={{ width: '100%', marginTop: 4 }}
+              type="number"
+              min={0}
+              max={6}
+              value={maxDepth}
+              onChange={(e) => setMaxDepth(Number(e.target.value) || 1)}
+            />
           </label>
           <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             Include / Exclude Paths (comma-sep)
             <div className="row" style={{ marginTop: 4, gap: 6 }}>
-              <input className="input flex-1 mono" style={{ minWidth: 80 }} placeholder="/docs/**" value={includePaths} onChange={(e) => setIncludePaths(e.target.value)} />
-              <input className="input flex-1 mono" style={{ minWidth: 80 }} placeholder="/blog/**" value={excludePaths} onChange={(e) => setExcludePaths(e.target.value)} />
+              <input
+                className="input flex-1 mono"
+                style={{ minWidth: 80 }}
+                placeholder="/docs/**"
+                value={includePaths}
+                onChange={(e) => setIncludePaths(e.target.value)}
+              />
+              <input
+                className="input flex-1 mono"
+                style={{ minWidth: 80 }}
+                placeholder="/blog/**"
+                value={excludePaths}
+                onChange={(e) => setExcludePaths(e.target.value)}
+              />
             </div>
           </label>
         </div>
 
         {mode === 'crawl' && (
-          <label className="row" style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-secondary)', gap: 6, cursor: 'pointer' }}>
-            <input type="checkbox" checked={entireDomain} onChange={(e) => setEntireDomain(e.target.checked)} />
+          <label
+            className="row"
+            style={{
+              marginTop: 10,
+              fontSize: 12.5,
+              color: 'var(--text-secondary)',
+              gap: 6,
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={entireDomain}
+              onChange={(e) => setEntireDomain(e.target.checked)}
+            />
             Crawl entire domain (not just starting path prefix)
           </label>
         )}
@@ -202,21 +299,40 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
               )}
               <span className="badge badge-muted tabular">{mapResult.durationMs} ms</span>
             </div>
-            <button className="btn btn-sm" onClick={() => downloadFile('mapped-urls.txt', mapResult.links.map((l) => l.url).join('\n'))}>
+            <button
+              className="btn btn-sm"
+              onClick={() => downloadFile('mapped-urls.txt', mapResult.links.map((l) => l.url).join('\n'))}
+            >
               <Download size={13} /> Export List
             </button>
           </div>
           <div style={{ maxHeight: 460, overflowY: 'auto' }}>
             {mapResult.links.map((link, idx) => (
-              <div key={idx} className="result-item row" style={{ justifyContent: 'space-between', padding: '8px 12px' }}>
+              <div
+                key={idx}
+                className="result-item row"
+                style={{ justifyContent: 'space-between', padding: '8px 12px' }}
+              >
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <a href={link.url} target="_blank" rel="noreferrer" className="mono" style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{link.url}</a>
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mono"
+                    style={{ fontSize: 12.5, wordBreak: 'break-all' }}
+                  >
+                    {link.url}
+                  </a>
                   {link.title && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{link.title}</div>}
                 </div>
                 <div className="row">
                   <span className="badge badge-muted">{link.source}</span>
-                  {link.score !== undefined && link.score > 0 && <span className="badge badge-orange tabular">score {link.score}</span>}
-                  <button className="btn btn-sm" onClick={() => onSendToScrape(link.url)}>Scrape <ArrowRight size={12} /></button>
+                  {link.score !== undefined && link.score > 0 && (
+                    <span className="badge badge-orange tabular">score {link.score}</span>
+                  )}
+                  <button className="btn btn-sm" onClick={() => onSendToScrape(link.url)}>
+                    Scrape <ArrowRight size={12} />
+                  </button>
                 </div>
               </div>
             ))}
@@ -229,14 +345,23 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
           <div className="card-header">
             <div className="row">
               <h3 className="card-title">Crawl Job</h3>
-              <span className={`badge ${crawlStatus === 'completed' ? 'badge-green' : crawlStatus === 'cancelled' || crawlStatus === 'failed' ? 'badge-red' : 'badge-orange'}`}>
+              <span
+                className={`badge ${crawlStatus === 'completed' ? 'badge-green' : crawlStatus === 'cancelled' || crawlStatus === 'failed' ? 'badge-red' : 'badge-orange'}`}
+              >
                 {crawlStatus}
               </span>
               <span className="badge badge-muted tabular">{crawlStats.completed} pages</span>
-              {crawlStats.skipped > 0 && <span className="badge badge-amber tabular">{crawlStats.skipped} dupes skipped</span>}
+              {crawlStats.skipped > 0 && (
+                <span className="badge badge-amber tabular">{crawlStats.skipped} dupes skipped</span>
+              )}
             </div>
             {crawlPages.length > 0 && (
-              <button className="btn btn-sm" onClick={() => downloadFile('crawl-results.json', JSON.stringify(crawlPages, null, 2), 'application/json')}>
+              <button
+                className="btn btn-sm"
+                onClick={() =>
+                  downloadFile('crawl-results.json', JSON.stringify(crawlPages, null, 2), 'application/json')
+                }
+              >
                 <Download size={13} /> Export JSON
               </button>
             )}
@@ -254,18 +379,27 @@ export function CrawlMapView({ onSendToScrape }: { onSendToScrape: (url: string)
                   onClick={() => setSelectedPage(p)}
                 >
                   <div style={{ fontWeight: 600, fontSize: 13 }}>{p.metadata.title || p.metadata.url}</div>
-                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>{p.metadata.url}</div>
+                  <div
+                    className="mono"
+                    style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}
+                  >
+                    {p.metadata.url}
+                  </div>
                   <div className="row" style={{ marginTop: 6 }}>
                     <span className="badge badge-green tabular">{p.metadata.wordCount} words</span>
                     <span className="badge badge-muted tabular">{p.metadata.tokenSavingsPercent}% saved</span>
                   </div>
                 </div>
               ))}
-              {crawlPages.length === 0 && <div className="empty-state">Waiting for pages via SSE stream...</div>}
+              {crawlPages.length === 0 && (
+                <div className="empty-state">Waiting for pages via SSE stream...</div>
+              )}
             </div>
             <div>
               {selectedPage ? (
-                <pre className="code-block" style={{ maxHeight: 460 }}>{selectedPage.markdown}</pre>
+                <pre className="code-block" style={{ maxHeight: 460 }}>
+                  {selectedPage.markdown}
+                </pre>
               ) : (
                 <div className="empty-state">Select a crawled page to preview its Markdown.</div>
               )}

@@ -24,7 +24,11 @@ function globToRegex(pattern: string): RegExp {
   return new RegExp(`^${escaped}$`, 'i');
 }
 
-export function matchesDomainPattern(urlStr: string, rawPattern: string, mode: 'allow' | 'prohibit' = 'allow'): boolean {
+export function matchesDomainPattern(
+  urlStr: string,
+  rawPattern: string,
+  mode: 'allow' | 'prohibit' = 'allow'
+): boolean {
   const pattern = rawPattern.trim().toLowerCase();
   if (!pattern) return false;
 
@@ -48,7 +52,9 @@ export function matchesDomainPattern(urlStr: string, rawPattern: string, mode: '
       const afterScheme = pattern.slice(schemeIdx + 3);
       const hasPath = afterScheme.includes('/');
       const candidate = hasPath ? fullNoHash : `${u.protocol}//${hostPort}`;
-      const candidateNoPort = hasPath ? `${u.protocol}//${host}${u.pathname}`.toLowerCase() : `${u.protocol}//${host}`;
+      const candidateNoPort = hasPath
+        ? `${u.protocol}//${host}${u.pathname}`.toLowerCase()
+        : `${u.protocol}//${host}`;
       const re = globToRegex(pattern);
       return re.test(candidate) || re.test(candidateNoPort);
     }
@@ -127,12 +133,20 @@ export type SecretVault = Record<string, string | Record<string, string>>;
  * - Global:  { password: "secret" }
  * - Scoped:  { "https://*.example.com": { password: "secret" } }
  */
-export function resolveScopedSecret(vault: SecretVault | undefined, secretKey: string, currentUrl: string): string | null {
+export function resolveScopedSecret(
+  vault: SecretVault | undefined,
+  secretKey: string,
+  currentUrl: string
+): string | null {
   if (!vault) return null;
   // First check domain-scoped entries (more specific wins)
   for (const [key, val] of Object.entries(vault)) {
     if (val && typeof val === 'object') {
-      if (matchesDomainPattern(currentUrl, key, 'allow') && secretKey in val && typeof val[secretKey] === 'string') {
+      if (
+        matchesDomainPattern(currentUrl, key, 'allow') &&
+        secretKey in val &&
+        typeof val[secretKey] === 'string'
+      ) {
         return val[secretKey];
       }
     }

@@ -31,9 +31,7 @@ describe('security & robots unit tests', () => {
   });
 
   it('sanitizes query params optionally and extracts root domains', () => {
-    expect(sanitizeUrlForPattern('https://docs.example.com/a?b=1', true)).toBe(
-      'https://docs.example.com/a'
-    );
+    expect(sanitizeUrlForPattern('https://docs.example.com/a?b=1', true)).toBe('https://docs.example.com/a');
     expect(sanitizeUrlForPattern('https://docs.example.com/a?b=1', false)).toBe(
       'https://docs.example.com/a?b=1'
     );
@@ -43,9 +41,7 @@ describe('security & robots unit tests', () => {
   it('filters paths with include/exclude patterns', () => {
     expect(matchesPathFilters('https://example.com/docs/intro', ['/docs/*'], undefined)).toBe(true);
     expect(matchesPathFilters('https://example.com/blog/post', ['/docs/*'], undefined)).toBe(false);
-    expect(matchesPathFilters('https://example.com/docs/private', undefined, ['/docs/private*'])).toBe(
-      false
-    );
+    expect(matchesPathFilters('https://example.com/docs/private', undefined, ['/docs/private*'])).toBe(false);
   });
 
   it('blocks IPv4-mapped, hex-normalized, NAT64, 6to4, Teredo, ULA, link-local, and multicast IPv6 SSRF vectors', async () => {
@@ -71,7 +67,9 @@ describe('security & robots unit tests', () => {
     }
     expect(isPrivateIpv6('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
     await expect(assertSafeUrl('http://[::ffff:127.0.0.1]/admin')).rejects.toThrow(/Blocked/);
-    await expect(assertSafeUrl('http://[::ffff:169.254.169.254]/latest/meta-data')).rejects.toThrow(/Blocked/);
+    await expect(assertSafeUrl('http://[::ffff:169.254.169.254]/latest/meta-data')).rejects.toThrow(
+      /Blocked/
+    );
     await expect(assertSafeUrl('http://[64:ff9b::127.0.0.1]/')).rejects.toThrow(/Blocked/);
   });
 

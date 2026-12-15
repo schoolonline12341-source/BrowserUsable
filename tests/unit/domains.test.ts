@@ -47,9 +47,9 @@ describe('domains & secrets unit tests', () => {
     expect(isUrlAllowedByPolicy('https://docs.example.com', { allowedDomains: ['*.example.com'] })).toBe(
       true
     );
-    expect(() =>
-      assertUrlAllowedByPolicy('https://evil.test', { allowedDomains: ['example.com'] })
-    ).toThrow(/allowedDomains/);
+    expect(() => assertUrlAllowedByPolicy('https://evil.test', { allowedDomains: ['example.com'] })).toThrow(
+      /allowedDomains/
+    );
     expect(() =>
       assertUrlAllowedByPolicy('https://ads.example.com/x', { prohibitedDomains: ['ads.example.com'] })
     ).toThrow(/prohibitedDomains/);

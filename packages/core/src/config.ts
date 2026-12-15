@@ -16,54 +16,39 @@ function parseIntOr(value: string | undefined, fallback: number): number {
 }
 
 export function resolveConfig(overrides: Partial<BrowserUsableConfig> = {}): BrowserUsableConfig {
-  const defaultDataDir =
-    process.env.BROWSERUSABLE_DATA_DIR ||
-    path.join(process.cwd(), '.browserusable');
+  const defaultDataDir = process.env.BROWSERUSABLE_DATA_DIR || path.join(process.cwd(), '.browserusable');
 
   return {
     dataDir: overrides.dataDir ?? defaultDataDir,
     allowPrivateNetwork:
-      overrides.allowPrivateNetwork ??
-      parseBool(process.env.BROWSERUSABLE_ALLOW_PRIVATE_NETWORK, false),
-    respectRobotsTxt:
-      overrides.respectRobotsTxt ??
-      parseBool(process.env.BROWSERUSABLE_RESPECT_ROBOTS, true),
-    defaultTimeoutMs:
-      overrides.defaultTimeoutMs ??
-      parseIntOr(process.env.BROWSERUSABLE_TIMEOUT_MS, 25_000),
+      overrides.allowPrivateNetwork ?? parseBool(process.env.BROWSERUSABLE_ALLOW_PRIVATE_NETWORK, false),
+    respectRobotsTxt: overrides.respectRobotsTxt ?? parseBool(process.env.BROWSERUSABLE_RESPECT_ROBOTS, true),
+    defaultTimeoutMs: overrides.defaultTimeoutMs ?? parseIntOr(process.env.BROWSERUSABLE_TIMEOUT_MS, 25_000),
     defaultCacheTtlMs:
-      overrides.defaultCacheTtlMs ??
-      parseIntOr(process.env.BROWSERUSABLE_CACHE_TTL_MS, 10 * 60 * 1000),
+      overrides.defaultCacheTtlMs ?? parseIntOr(process.env.BROWSERUSABLE_CACHE_TTL_MS, 10 * 60 * 1000),
     defaultUserAgent:
       overrides.defaultUserAgent ??
       process.env.BROWSERUSABLE_USER_AGENT ??
       `Mozilla/5.0 (compatible; BrowserUsable/${VERSION}; +https://github.com/schoolonline12341-source/BrowserUsable)`,
     maxBodyBytes:
-      overrides.maxBodyBytes ??
-      parseIntOr(process.env.BROWSERUSABLE_MAX_BODY_BYTES, 15 * 1024 * 1024),
+      overrides.maxBodyBytes ?? parseIntOr(process.env.BROWSERUSABLE_MAX_BODY_BYTES, 15 * 1024 * 1024),
     maxConcurrentCrawls:
-      overrides.maxConcurrentCrawls ??
-      parseIntOr(process.env.BROWSERUSABLE_MAX_CONCURRENCY, 6),
+      overrides.maxConcurrentCrawls ?? parseIntOr(process.env.BROWSERUSABLE_MAX_CONCURRENCY, 6),
     perDomainDelayMs:
-      overrides.perDomainDelayMs ??
-      parseIntOr(process.env.BROWSERUSABLE_DOMAIN_DELAY_MS, 150),
+      overrides.perDomainDelayMs ?? parseIntOr(process.env.BROWSERUSABLE_DOMAIN_DELAY_MS, 150),
     chromePath: overrides.chromePath ?? process.env.BROWSERUSABLE_CHROME_PATH ?? process.env.CHROME_PATH,
     cdpUrl: overrides.cdpUrl ?? process.env.BROWSERUSABLE_CDP_URL,
-    enableScheduler:
-      overrides.enableScheduler ??
-      parseBool(process.env.BROWSERUSABLE_ENABLE_SCHEDULER, true),
+    enableScheduler: overrides.enableScheduler ?? parseBool(process.env.BROWSERUSABLE_ENABLE_SCHEDULER, true),
     allowLocalFileParse:
-      overrides.allowLocalFileParse ??
-      parseBool(process.env.BROWSERUSABLE_ALLOW_LOCAL_FILES, false),
-    allowedFileRoot:
-      overrides.allowedFileRoot ??
-      process.env.BROWSERUSABLE_FILE_ROOT ??
-      process.cwd(),
+      overrides.allowLocalFileParse ?? parseBool(process.env.BROWSERUSABLE_ALLOW_LOCAL_FILES, false),
+    allowedFileRoot: overrides.allowedFileRoot ?? process.env.BROWSERUSABLE_FILE_ROOT ?? process.cwd(),
     apiKey: overrides.apiKey ?? process.env.BROWSERUSABLE_API_KEY ?? undefined,
     corsOrigins:
       overrides.corsOrigins ??
       (process.env.BROWSERUSABLE_CORS_ORIGINS
-        ? process.env.BROWSERUSABLE_CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+        ? process.env.BROWSERUSABLE_CORS_ORIGINS.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
         : []),
     searxngUrl: overrides.searxngUrl ?? process.env.SEARXNG_URL,
     braveApiKey: overrides.braveApiKey ?? process.env.BRAVE_API_KEY,

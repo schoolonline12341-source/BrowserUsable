@@ -20,7 +20,11 @@ export function sha256(text: string): string {
 
 /** 64-bit SimHash over word trigrams for fast near-duplicate crawl detection */
 export function simHash64(text: string): string {
-  const normalized = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const normalized = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const words = normalized.split(' ').filter((w) => w.length > 2);
   if (words.length === 0) return '0000000000000000';
 
@@ -128,9 +132,7 @@ export function extractMeta(html: string, baseUrl: string): ExtractedMeta {
     $('time[datetime]').first().attr('datetime') ||
     undefined;
   const modifiedTime =
-    meta('meta[property="article:modified_time"]') ||
-    meta('meta[property="og:updated_time"]') ||
-    undefined;
+    meta('meta[property="article:modified_time"]') || meta('meta[property="og:updated_time"]') || undefined;
   const siteName = meta('meta[property="og:site_name"]') || undefined;
   const kwRaw = meta('meta[name="keywords"]');
   const keywords = kwRaw
@@ -224,7 +226,10 @@ export function extractBranding(html: string, baseUrl: string): BrandingData {
   const fontMatches = combined.matchAll(/font-family\s*:\s*([^;}\n]{2,120})/gi);
   for (const m of fontMatches) {
     const first = m[1].split(',')[0]?.replace(/["']/g, '').trim();
-    if (first && !['inherit', 'initial', 'sans-serif', 'serif', 'monospace', 'system-ui'].includes(first.toLowerCase())) {
+    if (
+      first &&
+      !['inherit', 'initial', 'sans-serif', 'serif', 'monospace', 'system-ui'].includes(first.toLowerCase())
+    ) {
       fonts.add(first);
     }
     if (fonts.size >= 8) break;
@@ -260,7 +265,9 @@ export function extractBranding(html: string, baseUrl: string): BrandingData {
 }
 
 /** Extracts text & structured JSON from SPA hydration payloads like __NEXT_DATA__ when DOM body is sparse */
-export function extractHydrationData(html: string): { markdown: string; data?: Record<string, unknown> } | null {
+export function extractHydrationData(
+  html: string
+): { markdown: string; data?: Record<string, unknown> } | null {
   const $ = cheerio.load(html);
   const nextRaw = $('script#__NEXT_DATA__').text().trim();
   if (nextRaw) {
@@ -295,7 +302,12 @@ function collectReadableStrings(node: unknown, out: string[], depth: number, lim
   if (depth > 8 || out.length >= limit || node === null || node === undefined) return;
   if (typeof node === 'string') {
     const clean = node.replace(/\s+/g, ' ').trim();
-    if (clean.length >= 25 && clean.length <= 2000 && !clean.startsWith('http') && !/^[a-zA-Z0-9+/=_-]{40,}$/.test(clean)) {
+    if (
+      clean.length >= 25 &&
+      clean.length <= 2000 &&
+      !clean.startsWith('http') &&
+      !/^[a-zA-Z0-9+/=_-]{40,}$/.test(clean)
+    ) {
       if (!out.includes(clean)) out.push(clean);
     }
     return;
@@ -305,7 +317,15 @@ function collectReadableStrings(node: unknown, out: string[], depth: number, lim
     return;
   }
   if (typeof node === 'object') {
-    const skip = new Set(['buildId', 'assetPrefix', 'scriptLoader', 'runtimeConfig', 'gssp', '__N_SSG', '__N_SSP']);
+    const skip = new Set([
+      'buildId',
+      'assetPrefix',
+      'scriptLoader',
+      'runtimeConfig',
+      'gssp',
+      '__N_SSG',
+      '__N_SSP',
+    ]);
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       if (skip.has(k)) continue;
       collectReadableStrings(v, out, depth + 1, limit);
@@ -368,8 +388,16 @@ function createTurndown(baseUrl: string, removeBase64Images = true): TurndownSer
     filter: (node) => node.nodeName === 'PRE',
     replacement: (_content, node) => {
       const el = node as unknown as {
-        firstChild?: { nodeName?: string; getAttribute?: (a: string) => string | null; textContent?: string | null } | null;
-        childNodes?: ArrayLike<{ nodeName?: string; getAttribute?: (a: string) => string | null; textContent?: string | null }>;
+        firstChild?: {
+          nodeName?: string;
+          getAttribute?: (a: string) => string | null;
+          textContent?: string | null;
+        } | null;
+        childNodes?: ArrayLike<{
+          nodeName?: string;
+          getAttribute?: (a: string) => string | null;
+          textContent?: string | null;
+        }>;
         getAttribute?: (a: string) => string | null;
         textContent?: string | null;
       };
@@ -395,9 +423,12 @@ function createTurndown(baseUrl: string, removeBase64Images = true): TurndownSer
 
   // Resolve links to absolute URLs
   td.addRule('absoluteLinks', {
-    filter: (node) => node.nodeName === 'A' && Boolean((node as unknown as { getAttribute?: (k: string) => string | null }).getAttribute?.('href')),
+    filter: (node) =>
+      node.nodeName === 'A' &&
+      Boolean((node as unknown as { getAttribute?: (k: string) => string | null }).getAttribute?.('href')),
     replacement: (content, node) => {
-      const href = (node as unknown as { getAttribute: (k: string) => string | null }).getAttribute('href') ?? '';
+      const href =
+        (node as unknown as { getAttribute: (k: string) => string | null }).getAttribute('href') ?? '';
       const abs = resolveAbsUrl(href, baseUrl);
       const text = content.replace(/\s+/g, ' ').trim();
       if (!abs) return text;
@@ -486,10 +517,44 @@ export function summarizeExtractive(text: string, maxSentences = 3): string {
   }
 
   const stopwords = new Set([
-    'the', 'and', 'for', 'that', 'this', 'with', 'are', 'from', 'was', 'were',
-    'have', 'has', 'had', 'not', 'but', 'you', 'your', 'can', 'will', 'all',
-    'one', 'more', 'when', 'who', 'what', 'which', 'their', 'there', 'about',
-    'into', 'than', 'then', 'them', 'been', 'also', 'would', 'could', 'should',
+    'the',
+    'and',
+    'for',
+    'that',
+    'this',
+    'with',
+    'are',
+    'from',
+    'was',
+    'were',
+    'have',
+    'has',
+    'had',
+    'not',
+    'but',
+    'you',
+    'your',
+    'can',
+    'will',
+    'all',
+    'one',
+    'more',
+    'when',
+    'who',
+    'what',
+    'which',
+    'their',
+    'there',
+    'about',
+    'into',
+    'than',
+    'then',
+    'them',
+    'been',
+    'also',
+    'would',
+    'could',
+    'should',
   ]);
   const freq = new Map<string, number>();
   for (const s of sentences) {
@@ -608,10 +673,10 @@ export function convertHtmlToDocument(
       $boil('main').first().length > 0
         ? $boil('main').first()
         : $boil('article').first().length > 0
-        ? $boil('article').first()
-        : $boil('[role="main"]').first().length > 0
-        ? $boil('[role="main"]').first()
-        : $boil('body');
+          ? $boil('article').first()
+          : $boil('[role="main"]').first().length > 0
+            ? $boil('[role="main"]').first()
+            : $boil('body');
     const cheerioHtml = candidateEl.html() ?? '';
 
     // Pick whichever preserves substantially richer content (prevents Readability dropping docs/tables/grids)

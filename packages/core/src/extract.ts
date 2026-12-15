@@ -72,7 +72,14 @@ function findByLabelOrPattern(
   schema: Record<string, unknown>,
   text: string,
   $: cheerio.CheerioAPI,
-  meta: { title?: string; description?: string; author?: string; publishedTime?: string; ogImage?: string; url?: string }
+  meta: {
+    title?: string;
+    description?: string;
+    author?: string;
+    publishedTime?: string;
+    ogImage?: string;
+    url?: string;
+  }
 ): unknown {
   // Explicit x-selector hint supported!
   if (typeof schema['x-selector'] === 'string') {
@@ -86,9 +93,13 @@ function findByLabelOrPattern(
 
   // Metadata shortcuts
   if (['title', 'name', 'heading', 'headline'].includes(compact) && meta.title) return meta.title;
-  if (['description', 'summary', 'subtitle', 'excerpt'].includes(compact) && meta.description) return meta.description;
+  if (['description', 'summary', 'subtitle', 'excerpt'].includes(compact) && meta.description)
+    return meta.description;
   if (['author', 'byline', 'creator'].includes(compact) && meta.author) return meta.author;
-  if (['date', 'published', 'publishedat', 'publisheddate', 'publishedtime'].includes(compact) && meta.publishedTime) {
+  if (
+    ['date', 'published', 'publishedat', 'publisheddate', 'publishedtime'].includes(compact) &&
+    meta.publishedTime
+  ) {
     return meta.publishedTime;
   }
   if (['image', 'ogimage', 'thumbnail', 'cover'].includes(compact) && meta.ogImage) return meta.ogImage;
@@ -100,7 +111,11 @@ function findByLabelOrPattern(
     if (kvMatch) return;
     const cells = $(tr).find('th, td');
     if (cells.length >= 2) {
-      const label = $(cells[0]).text().toLowerCase().replace(/[:\s]+/g, ' ').trim();
+      const label = $(cells[0])
+        .text()
+        .toLowerCase()
+        .replace(/[:\s]+/g, ' ')
+        .trim();
       if (label === lower || label.includes(lower)) {
         kvMatch = $(cells[1]).text().replace(/\s+/g, ' ').trim();
       }
@@ -109,7 +124,11 @@ function findByLabelOrPattern(
   if (!kvMatch) {
     $('dt').each((_, dt) => {
       if (kvMatch) return;
-      const label = $(dt).text().toLowerCase().replace(/[:\s]+/g, ' ').trim();
+      const label = $(dt)
+        .text()
+        .toLowerCase()
+        .replace(/[:\s]+/g, ' ')
+        .trim();
       if (label === lower || label.includes(lower)) {
         kvMatch = $(dt).next('dd').text().replace(/\s+/g, ' ').trim();
       }
@@ -120,7 +139,10 @@ function findByLabelOrPattern(
   // Common typed patterns
   if (lower.includes('email')) {
     const m = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-    if (m) return schema.type === 'array' ? [...new Set(text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) ?? [])] : m[0];
+    if (m)
+      return schema.type === 'array'
+        ? [...new Set(text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) ?? [])]
+        : m[0];
   }
   if (lower.includes('price') || lower.includes('cost') || lower.includes('amount')) {
     const m = text.match(/[$€£¥]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?/);
@@ -259,7 +281,10 @@ function extractBySchemaHeuristic(
     if (t) headings.push(t);
   });
   const emails = [...new Set(markdown.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) ?? [])];
-  const prices = [...new Set(markdown.match(/[$€£¥]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?/g) ?? [])].slice(0, 20);
+  const prices = [...new Set(markdown.match(/[$€£¥]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?/g) ?? [])].slice(
+    0,
+    20
+  );
   return {
     title: meta.title ?? null,
     description: meta.description ?? null,
@@ -284,7 +309,9 @@ export async function extractStructuredData(params: {
 }): Promise<{ data: unknown; mode: 'llm' | 'heuristic'; llmProvider?: string }> {
   const llmStatus = getLlmStatus(params.config);
   if (llmStatus.configured) {
-    const schemaText = params.schema ? JSON.stringify(params.schema, null, 2) : 'Infer the best structured JSON object.';
+    const schemaText = params.schema
+      ? JSON.stringify(params.schema, null, 2)
+      : 'Infer the best structured JSON object.';
     const contentSlice = params.markdown.slice(0, 24_000);
     const llmResp = await completeWithLlm(params.config, {
       systemPrompt:

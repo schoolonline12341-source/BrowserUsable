@@ -37,13 +37,17 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
 
       if (pathname === '/robots.txt') {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
-        res.end(`User-agent: *\nDisallow: /private/\nAllow: /private/public-doc\nSitemap: ${fixtureUrl}/sitemap.xml\n`);
+        res.end(
+          `User-agent: *\nDisallow: /private/\nAllow: /private/public-doc\nSitemap: ${fixtureUrl}/sitemap.xml\n`
+        );
         return;
       }
 
       if (pathname === '/llms.txt') {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`# BrowserUsable Docs\n- [Getting Started](${fixtureUrl}/docs/getting-started) - Install guide\n- [Pricing](${fixtureUrl}/docs/pricing) - Always $0\n- [Secret Guide](${fixtureUrl}/article) - Architecture\n`);
+        res.end(
+          `# BrowserUsable Docs\n- [Getting Started](${fixtureUrl}/docs/getting-started) - Install guide\n- [Pricing](${fixtureUrl}/docs/pricing) - Always $0\n- [Secret Guide](${fixtureUrl}/article) - Architecture\n`
+        );
         return;
       }
 
@@ -71,7 +75,9 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
           const p = params.get('password') ?? '';
           const cookie = req.headers.cookie ?? '';
           res.writeHead(200, { 'Content-Type': 'text/html' });
-          res.end(`<html><head><title>Dashboard</title></head><body><main><h1>Welcome ${u}</h1><p>EchoedSecret: ${p}</p><p>Cookie: ${cookie}</p></main></body></html>`);
+          res.end(
+            `<html><head><title>Dashboard</title></head><body><main><h1>Welcome ${u}</h1><p>EchoedSecret: ${p}</p><p>Cookie: ${cookie}</p></main></body></html>`
+          );
         });
         return;
       }
@@ -146,19 +152,25 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
 
       if (pathname === '/spa') {
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`<html><body><div id="root"></div><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"headline":"Hydrated SPA content extracted seamlessly without launching a headless browser binary."}}}</script></body></html>`);
+        res.end(
+          `<html><body><div id="root"></div><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"headline":"Hydrated SPA content extracted seamlessly without launching a headless browser binary."}}}</script></body></html>`
+        );
         return;
       }
 
       if (pathname === '/docs/getting-started') {
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`<html><head><title>Getting Started</title></head><body><main><h1>Getting Started</h1><p>Install BrowserUsable with npm install and run browserusable serve to launch the API and playground immediately. Next visit <a href="/docs/pricing">Pricing</a>.</p></main></body></html>`);
+        res.end(
+          `<html><head><title>Getting Started</title></head><body><main><h1>Getting Started</h1><p>Install BrowserUsable with npm install and run browserusable serve to launch the API and playground immediately. Next visit <a href="/docs/pricing">Pricing</a>.</p></main></body></html>`
+        );
         return;
       }
 
       if (pathname === '/docs/pricing') {
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`<html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Everything in BrowserUsable is 100% free and MIT licensed with unlimited requests.</p><a href="/docs/getting-started">Back to docs</a></main></body></html>`);
+        res.end(
+          `<html><head><title>Pricing</title></head><body><main><h1>Pricing</h1><p>Everything in BrowserUsable is 100% free and MIT licensed with unlimited requests.</p><a href="/docs/getting-started">Back to docs</a></main></body></html>`
+        );
         return;
       }
 
@@ -166,13 +178,17 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
         const shared =
           'This documentation page explains the exact same shared installation instructions and architecture overview repeated across two mirror routes for testing near-duplicate detection during website crawling with SimHash fingerprinting algorithms in BrowserUsable.';
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`<html><head><title>Mirror Doc</title></head><body><main><h1>Mirror Doc</h1><p>${shared}</p></main></body></html>`);
+        res.end(
+          `<html><head><title>Mirror Doc</title></head><body><main><h1>Mirror Doc</h1><p>${shared}</p></main></body></html>`
+        );
         return;
       }
 
       if (pathname === '/feed.xml') {
         res.writeHead(200, { 'Content-Type': 'application/rss+xml' });
-        res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>BU Updates</title><item><title>v1.0 Released</title><link>${fixtureUrl}/article</link><description>Free release!</description></item></channel></rss>`);
+        res.end(
+          `<?xml version="1.0"?><rss version="2.0"><channel><title>BU Updates</title><item><title>v1.0 Released</title><link>${fixtureUrl}/article</link><description>Free release!</description></item></channel></rss>`
+        );
         return;
       }
 
@@ -190,7 +206,9 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
           return;
         }
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end('<html><body><main><h1>Recovered OK</h1><p>Retry succeeded smoothly.</p></main></body></html>');
+        res.end(
+          '<html><body><main><h1>Recovered OK</h1><p>Retry succeeded smoothly.</p></main></body></html>'
+        );
         return;
       }
 
@@ -230,7 +248,9 @@ function startFixtureServer(): Promise<{ server: http.Server; url: string }> {
           const q = params.get('query') ?? '';
           const cookie = req.headers.cookie ?? '';
           res.writeHead(200, { 'Content-Type': 'text/html' });
-          res.end(`<html><head><title>Results</title></head><body><main><h1>Search Result</h1><p>Query: ${q}</p><p>Cookie: ${cookie}</p></main></body></html>`);
+          res.end(
+            `<html><head><title>Results</title></head><body><main><h1>Search Result</h1><p>Query: ${q}</p><p>Cookie: ${cookie}</p></main></body></html>`
+          );
         });
         return;
       }
@@ -282,7 +302,9 @@ describe('Security & Robots', () => {
     await expect(assertSafeUrl('http://localhost:3002')).rejects.toThrow(/Blocked/);
     await expect(assertSafeUrl('file:///etc/passwd')).rejects.toThrow(/protocol/);
     await expect(assertSafeUrl('https://user:pass@example.com')).rejects.toThrow(/credentials/);
-    expect((await assertSafeUrl('https://127.0.0.1:3002', { allowPrivateNetwork: true })).hostname).toBe('127.0.0.1');
+    expect((await assertSafeUrl('https://127.0.0.1:3002', { allowPrivateNetwork: true })).hostname).toBe(
+      '127.0.0.1'
+    );
   });
 
   it('prevents local file path traversal outside allowed root', () => {
@@ -378,7 +400,10 @@ describe('Core Engine', () => {
     expect(blocked.success).toBe(false);
     expect(blocked.error).toContain('robots.txt');
 
-    const overridden = await apiHandle.engine.scrape({ url: `${fixtureUrl}/private/secret`, respectRobotsTxt: false });
+    const overridden = await apiHandle.engine.scrape({
+      url: `${fixtureUrl}/private/secret`,
+      respectRobotsTxt: false,
+    });
     expect(overridden.success).toBe(true);
 
     retryHitCount = 0;
@@ -446,7 +471,11 @@ describe('Core Engine', () => {
 
   it('tracks monitor baseline, unchanged, and modified unified diffs', async () => {
     dynamicPageVersion = 1;
-    const m = apiHandle.engine.createMonitor({ name: 'Status Page', url: `${fixtureUrl}/dynamic`, intervalSeconds: 300 });
+    const m = apiHandle.engine.createMonitor({
+      name: 'Status Page',
+      url: `${fixtureUrl}/dynamic`,
+      intervalSeconds: 300,
+    });
     const c1 = await apiHandle.engine.runMonitor(m.id);
     expect(c1.status).toBe('added');
 
@@ -477,15 +506,17 @@ describe('Core Engine', () => {
 
 describe('REST API (/api/v1) & JS SDK', () => {
   it('serves health, OpenAPI, scrape, batch, crawl SSE, parse multipart, usage, and doctor', async () => {
-    const health = await (await fetch(`${apiUrl}/health`)).json() as Record<string, unknown>;
+    const health = (await (await fetch(`${apiUrl}/health`)).json()) as Record<string, unknown>;
     expect(health.status).toBe('ok');
     expect(health.quotaMode).toBe('unlimited');
 
-    const openapi = await (await fetch(`${apiUrl}/api/v1/openapi.json`)).json() as Record<string, unknown>;
+    const openapi = (await (await fetch(`${apiUrl}/api/v1/openapi.json`)).json()) as Record<string, unknown>;
     expect(openapi.openapi).toBe('3.1.0');
 
     const bu = new BrowserUsable({ apiUrl });
-    const doc = (await bu.scrape(`${fixtureUrl}/docs/pricing`, { formats: ['markdown'] })) as { markdown: string };
+    const doc = (await bu.scrape(`${fixtureUrl}/docs/pricing`, { formats: ['markdown'] })) as {
+      markdown: string;
+    };
     expect(doc.markdown).toContain('100% free');
 
     const batch = (await bu.batch([`${fixtureUrl}/docs/getting-started`, `${fixtureUrl}/docs/pricing`])) as {
@@ -498,7 +529,9 @@ describe('REST API (/api/v1) & JS SDK', () => {
     // Multipart upload to /api/v1/parse
     const form = new FormData();
     form.append('file', new File(['col1,col2\nalpha,beta\n'], 'sample.csv', { type: 'text/csv' }));
-    const parsedResp = await (await fetch(`${apiUrl}/api/v1/parse`, { method: 'POST', body: form })).json() as {
+    const parsedResp = (await (
+      await fetch(`${apiUrl}/api/v1/parse`, { method: 'POST', body: form })
+    ).json()) as {
       success: boolean;
       format: string;
       markdown: string;
@@ -519,13 +552,13 @@ describe('REST API (/api/v1) & JS SDK', () => {
   });
 
   it('streams crawl progress over SSE', async () => {
-    const startResp = await (
+    const startResp = (await (
       await fetch(`${apiUrl}/api/v1/crawl`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: `${fixtureUrl}/docs/getting-started`, limit: 3 }),
       })
-    ).json() as { id: string };
+    ).json()) as { id: string };
     const sseResp = await fetch(`${apiUrl}/api/v1/crawl/${startResp.id}/stream`);
     expect(sseResp.headers.get('content-type')).toContain('text/event-stream');
     const body = await sseResp.text();
@@ -554,12 +587,18 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
       expect(names).toContain('browserusable_monitor_create');
       expect(names).toContain('browserusable_protein_lookup');
 
-      const axResp = await client.callTool({ name: 'browserusable_state', arguments: { url: `${fixtureUrl}/form` } });
+      const axResp = await client.callTool({
+        name: 'browserusable_state',
+        arguments: { url: `${fixtureUrl}/form` },
+      });
       const axText = (axResp.content as Array<{ text: string }>)[0].text;
       expect(axText).toContain('[1]');
       expect(axText).toContain('See Pricing');
 
-      const scraped = await client.callTool({ name: 'browserusable_scrape', arguments: { url: `${fixtureUrl}/docs/pricing` } });
+      const scraped = await client.callTool({
+        name: 'browserusable_scrape',
+        arguments: { url: `${fixtureUrl}/docs/pricing` },
+      });
       const text = (scraped.content as Array<{ text: string }>)[0].text;
       expect(text).toContain('100% free');
 
@@ -594,7 +633,10 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
     try {
       const { tools } = await client.listTools();
       expect(tools.length).toBe(34);
-      const mapRes = await client.callTool({ name: 'browserusable_map', arguments: { url: `${fixtureUrl}/docs/getting-started` } });
+      const mapRes = await client.callTool({
+        name: 'browserusable_map',
+        arguments: { url: `${fixtureUrl}/docs/getting-started` },
+      });
       const parsed = JSON.parse((mapRes.content as Array<{ text: string }>)[0].text);
       expect(parsed.success).toBe(true);
       expect(parsed.total).toBeGreaterThanOrEqual(2);
@@ -616,12 +658,18 @@ describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
     expect(matchesDomainPattern('https://example.com/docs/intro', 'https://example.com/docs')).toBe(true);
     expect(matchesDomainPattern('https://example.com/blog', 'https://example.com/docs')).toBe(false);
 
-    expect(isUrlAllowedByPolicy('https://github.com/schoolonline12341-source', { allowedDomains: ['github.com'] })).toBe(true);
+    expect(
+      isUrlAllowedByPolicy('https://github.com/schoolonline12341-source', { allowedDomains: ['github.com'] })
+    ).toBe(true);
     expect(isUrlAllowedByPolicy('https://evil.test/x', { allowedDomains: ['github.com'] })).toBe(false);
-    expect(isUrlAllowedByPolicy('https://ads.example.com/x', { prohibitedDomains: ['ads.example.com'] })).toBe(false);
+    expect(
+      isUrlAllowedByPolicy('https://ads.example.com/x', { prohibitedDomains: ['ads.example.com'] })
+    ).toBe(false);
 
     const vault = { 'https://app.example.com': { password: 'SuperSecretPassword!42' } };
-    expect(resolveScopedSecret(vault, 'password', 'https://app.example.com/login')).toBe('SuperSecretPassword!42');
+    expect(resolveScopedSecret(vault, 'password', 'https://app.example.com/login')).toBe(
+      'SuperSecretPassword!42'
+    );
     expect(resolveScopedSecret(vault, 'password', 'https://phishing.example.org/login')).toBeNull();
     expect(redactSecrets('leaked SuperSecretPassword!42 here', vault)).toBe('leaked <secret:password> here');
   });
@@ -724,7 +772,7 @@ describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
     expect(apiHandle.engine.stopInteract(s1.sessionId)).toBe(true);
 
     // Cookie profile survived session stop and is visible via REST /api/v1/profiles with values REDACTED!
-    const profRes = await (await fetch(`${apiUrl}/api/v1/profiles`)).json() as {
+    const profRes = (await (await fetch(`${apiUrl}/api/v1/profiles`)).json()) as {
       profiles: Array<{ name: string; cookieCount: number; cookieNames: string[]; cookieDomains: string[] }>;
     };
     const qa = profRes.profiles.find((p) => p.name === 'qa-bot');
@@ -821,10 +869,7 @@ describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        actions: [
-          { type: 'fill', selector: 'input[name="user"]', text: 'alice' },
-          { type: 'submit' },
-        ],
+        actions: [{ type: 'fill', selector: 'input[name="user"]', text: 'alice' }, { type: 'submit' }],
       }),
     });
     const sessJson = await (await fetch(`${apiUrl}/api/v1/session/${started.sessionId}`)).text();
@@ -850,13 +895,92 @@ describe('BrowserUsable CDP/AX/Domains/Profiles/Secrets Upgrades', () => {
     });
     expect(badMon.status).toBe(400);
   });
+
+  it('never persists fill_secret values, strips pendingFormValues from session API, and clears pending inputs on navigation', async () => {
+    const start = await apiHandle.engine.interact({ url: `${fixtureUrl}/login` });
+    const vault = { [`${fixtureUrl}`]: { pw: 'ULTRA_SECRET_PW_999' } };
+    await apiHandle.engine.interact({
+      sessionId: start.sessionId,
+      secrets: vault,
+      actions: [
+        { type: 'fill', selector: 'input[name="user"]', text: 'draft-user' },
+        { type: 'fill_secret', selector: 'input[name="pw"]', secretKey: 'pw' },
+      ],
+    });
+
+    // Persisted store must NOT contain plaintext secret
+    const persisted = apiHandle.engine.store.getSession(start.sessionId);
+    expect(JSON.stringify(persisted)).not.toContain('ULTRA_SECRET_PW_999');
+
+    // GET /api/v1/session/:id must NOT expose secret OR pendingFormValues
+    const apiText = await (await fetch(`${apiUrl}/api/v1/session/${start.sessionId}`)).text();
+    expect(apiText).not.toContain('ULTRA_SECRET_PW_999');
+    expect(apiText).not.toContain('pendingFormValues');
+    const apiObj = JSON.parse(apiText) as {
+      session: { tabs?: Array<{ pendingFormValues?: unknown }> };
+    };
+    expect(apiObj.session.tabs?.[0]?.pendingFormValues).toBeUndefined();
+
+    // Submitting on the SAME page still uses the in-memory secret
+    const submitted = await apiHandle.engine.interact({
+      sessionId: start.sessionId,
+      secrets: vault,
+      actions: [{ type: 'submit', selector: 'form' }],
+    });
+    expect(submitted.success).toBe(true);
+    // Navigating away clears any pending form draft or secret
+    await apiHandle.engine.interact({
+      sessionId: start.sessionId,
+      secrets: vault,
+      actions: [{ type: 'fill_secret', selector: 'input[name="pw"]', secretKey: 'pw' }],
+    });
+    await apiHandle.engine.interact({
+      sessionId: start.sessionId,
+      actions: [{ type: 'navigate', url: `${fixtureUrl}/docs/pricing` }],
+    });
+    const afterNav = apiHandle.engine.store.getSession(start.sessionId);
+    expect(afterNav?.tabs?.[0]?.pendingFormValues).toBeUndefined();
+    apiHandle.engine.stopInteract(start.sessionId);
+  });
+
+  it('rejects oversized multipart uploads (>26 MB) before buffering with 413', async () => {
+    const statusCode = await new Promise<number>((resolve, reject) => {
+      const u = new URL(`${apiUrl}/api/v1/parse`);
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'multipart/form-data; boundary=----bu-test',
+            'Content-Length': String(27 * 1024 * 1024),
+          },
+        },
+        (r) => {
+          resolve(r.statusCode ?? 0);
+          r.resume();
+          req.destroy();
+        }
+      );
+      req.on('error', (err) => {
+        if (err.message.includes('ECONNRESET')) return;
+        reject(err);
+      });
+      req.write('------bu-test--');
+    });
+    expect(statusCode).toBe(413);
+  });
 });
 
 describe('Live Allowlisted Public API Smoke Test', () => {
-  it.skipIf(process.env.RUN_LIVE_TESTS !== '1')('queries GitHub + npm via developerSearch with zero API keys', async () => {
-    const res = await apiHandle.engine.developerSearch('model context protocol', 6);
-    expect(res.success).toBe(true);
-    expect(res.results.length).toBeGreaterThan(0);
-    expect(res.providersUsed.length).toBeGreaterThan(0);
-  });
+  it.skipIf(process.env.RUN_LIVE_TESTS !== '1')(
+    'queries GitHub + npm via developerSearch with zero API keys',
+    async () => {
+      const res = await apiHandle.engine.developerSearch('model context protocol', 6);
+      expect(res.success).toBe(true);
+      expect(res.results.length).toBeGreaterThan(0);
+      expect(res.providersUsed.length).toBeGreaterThan(0);
+    }
+  );
 });

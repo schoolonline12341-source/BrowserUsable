@@ -46,7 +46,9 @@ describe('markdown & heuristic extraction unit tests', () => {
       meta: {
         title: 'Widget',
         url: 'https://example.com/widget',
-        jsonLd: [{ '@type': 'Product', name: 'Widget', offers: { price: '19.99' }, author: { name: 'Grace' } }],
+        jsonLd: [
+          { '@type': 'Product', name: 'Widget', offers: { price: '19.99' }, author: { name: 'Grace' } },
+        ],
       },
       schema: {
         type: 'object',

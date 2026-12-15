@@ -48,7 +48,8 @@ export class SearchService {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         Accept: 'text/html',
       },
       signal: AbortSignal.timeout(timeoutMs),
@@ -73,7 +74,12 @@ export class SearchService {
     return hits;
   }
 
-  private async searchWikipedia(query: string, limit: number, lang: string, timeoutMs: number): Promise<RawHit[]> {
+  private async searchWikipedia(
+    query: string,
+    limit: number,
+    lang: string,
+    timeoutMs: number
+  ): Promise<RawHit[]> {
     const url = `https://${lang || 'en'}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=${Math.min(limit, 10)}&format=json&origin=*`;
     const res = await fetch(url, {
       headers: { 'User-Agent': this.config.defaultUserAgent },
@@ -86,7 +92,11 @@ export class SearchService {
     return (data.query?.search ?? []).map((item, idx) => ({
       url: `https://${lang || 'en'}.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
       title: `${item.title} - Wikipedia`,
-      description: item.snippet.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim(),
+      description: item.snippet
+        .replace(/<[^>]+>/g, '')
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&')
+        .trim(),
       provider: 'wikipedia',
       rank: idx + 1,
       publishedDate: item.timestamp,
@@ -94,13 +104,26 @@ export class SearchService {
     }));
   }
 
-  private async searchHackerNews(query: string, limit: number, timeoutMs: number, isNews = false): Promise<RawHit[]> {
+  private async searchHackerNews(
+    query: string,
+    limit: number,
+    timeoutMs: number,
+    isNews = false
+  ): Promise<RawHit[]> {
     const tag = isNews ? 'story' : '(story,show_hn,ask_hn)';
     const url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=${encodeURIComponent(tag)}&hitsPerPage=${Math.min(limit, 15)}`;
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
-      hits?: Array<{ title?: string; url?: string; story_text?: string; objectID: string; created_at?: string; points?: number; num_comments?: number }>;
+      hits?: Array<{
+        title?: string;
+        url?: string;
+        story_text?: string;
+        objectID: string;
+        created_at?: string;
+        points?: number;
+        num_comments?: number;
+      }>;
     };
     return (data.hits ?? [])
       .filter((h) => h.title)
@@ -128,7 +151,13 @@ export class SearchService {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
-      items?: Array<{ full_name: string; html_url: string; description?: string; stargazers_count: number; updated_at?: string }>;
+      items?: Array<{
+        full_name: string;
+        html_url: string;
+        description?: string;
+        stargazers_count: number;
+        updated_at?: string;
+      }>;
     };
     return (data.items ?? []).map((repo, idx) => ({
       url: repo.html_url,
@@ -147,7 +176,9 @@ export class SearchService {
     const url = `${base}/search?q=${encodeURIComponent(query)}&format=json`;
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return [];
-    const data = (await res.json()) as { results?: Array<{ url: string; title: string; content?: string; publishedDate?: string }> };
+    const data = (await res.json()) as {
+      results?: Array<{ url: string; title: string; content?: string; publishedDate?: string }>;
+    };
     return (data.results ?? []).slice(0, limit).map((r, idx) => ({
       url: r.url,
       title: r.title,
@@ -167,7 +198,9 @@ export class SearchService {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return [];
-    const data = (await res.json()) as { web?: { results?: Array<{ url: string; title: string; description?: string; age?: string }> } };
+    const data = (await res.json()) as {
+      web?: { results?: Array<{ url: string; title: string; description?: string; age?: string }> };
+    };
     return (data.web?.results ?? []).map((r, idx) => ({
       url: r.url,
       title: r.title,
@@ -188,7 +221,9 @@ export class SearchService {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return [];
-    const data = (await res.json()) as { organic?: Array<{ link: string; title: string; snippet?: string; date?: string }> };
+    const data = (await res.json()) as {
+      organic?: Array<{ link: string; title: string; snippet?: string; date?: string }>;
+    };
     return (data.organic ?? []).map((r, idx) => ({
       url: r.link,
       title: r.title,
@@ -255,25 +290,41 @@ export class SearchService {
     const jobs: Array<{ name: string; run: () => Promise<RawHit[]> }> = [];
 
     // Optional configured providers run first for highest precision
-    if (this.config.searxngUrl) jobs.push({ name: 'searxng', run: () => this.searchSearxng(effectiveQuery, limit, timeoutMs) });
-    if (this.config.braveApiKey) jobs.push({ name: 'brave', run: () => this.searchBrave(effectiveQuery, limit, timeoutMs) });
-    if (this.config.serperApiKey) jobs.push({ name: 'serper', run: () => this.searchSerper(effectiveQuery, limit, timeoutMs) });
-    if (this.config.tavilyApiKey) jobs.push({ name: 'tavily', run: () => this.searchTavily(effectiveQuery, limit, timeoutMs) });
+    if (this.config.searxngUrl)
+      jobs.push({ name: 'searxng', run: () => this.searchSearxng(effectiveQuery, limit, timeoutMs) });
+    if (this.config.braveApiKey)
+      jobs.push({ name: 'brave', run: () => this.searchBrave(effectiveQuery, limit, timeoutMs) });
+    if (this.config.serperApiKey)
+      jobs.push({ name: 'serper', run: () => this.searchSerper(effectiveQuery, limit, timeoutMs) });
+    if (this.config.tavilyApiKey)
+      jobs.push({ name: 'tavily', run: () => this.searchTavily(effectiveQuery, limit, timeoutMs) });
 
     // Free zero-API-key providers always enabled!
     if (categories.includes('github') || categories.includes('docs')) {
       jobs.push({ name: 'github', run: () => this.searchGitHubRepos(options.query, limit, timeoutMs) });
     }
     if (categories.includes('news')) {
-      jobs.push({ name: 'hackernews', run: () => this.searchHackerNews(options.query, limit, timeoutMs, true) });
+      jobs.push({
+        name: 'hackernews',
+        run: () => this.searchHackerNews(options.query, limit, timeoutMs, true),
+      });
     }
     jobs.push({ name: 'duckduckgo', run: () => this.searchDuckDuckGo(effectiveQuery, limit, timeoutMs) });
-    jobs.push({ name: 'wikipedia', run: () => this.searchWikipedia(options.query, Math.min(limit, 5), lang, timeoutMs) });
+    jobs.push({
+      name: 'wikipedia',
+      run: () => this.searchWikipedia(options.query, Math.min(limit, 5), lang, timeoutMs),
+    });
     if (!categories.includes('news')) {
-      jobs.push({ name: 'hackernews', run: () => this.searchHackerNews(options.query, Math.min(limit, 5), timeoutMs, false) });
+      jobs.push({
+        name: 'hackernews',
+        run: () => this.searchHackerNews(options.query, Math.min(limit, 5), timeoutMs, false),
+      });
     }
     if (!categories.includes('github') && !categories.includes('docs')) {
-      jobs.push({ name: 'github', run: () => this.searchGitHubRepos(options.query, Math.min(limit, 4), timeoutMs) });
+      jobs.push({
+        name: 'github',
+        run: () => this.searchGitHubRepos(options.query, Math.min(limit, 4), timeoutMs),
+      });
     }
 
     const settled = await Promise.allSettled(jobs.map((j) => j.run()));
@@ -315,9 +366,7 @@ export class SearchService {
       }
     }
 
-    const ranked = [...merged.values()]
-      .sort((a, b) => b.rankScore - a.rankScore)
-      .slice(0, limit);
+    const ranked = [...merged.values()].sort((a, b) => b.rankScore - a.rankScore).slice(0, limit);
 
     // Optional full-page scrape enrichment with bounded concurrency (max 4)
     if (options.scrapeOptions) {

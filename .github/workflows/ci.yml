@@ -22,6 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run lint
+      - run: npm run format:check
       - name: Run Vitest suite (SQLite on Node 22, JSON fallback on Node 20)
         run: npm test
         env:

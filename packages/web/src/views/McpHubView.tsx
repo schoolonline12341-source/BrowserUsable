@@ -77,7 +77,9 @@ console.log(doc.markdown);`,
   const filtered = tools.filter(
     (t) =>
       (group === 'all' || t.group === group) &&
-      (!filter.trim() || t.name.toLowerCase().includes(filter.toLowerCase()) || t.description.toLowerCase().includes(filter.toLowerCase()))
+      (!filter.trim() ||
+        t.name.toLowerCase().includes(filter.toLowerCase()) ||
+        t.description.toLowerCase().includes(filter.toLowerCase()))
   );
 
   return (
@@ -85,16 +87,36 @@ console.log(doc.markdown);`,
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title"><Plug size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />Connect Any AI Client or SDK</h2>
-            <p className="card-desc">Independent, zero-API-key local workbench. Connect over MCP (34 <code>browserusable_*</code> tools), REST API (<code>/api/v1</code>), or JS/Python SDKs.</p>
+            <h2 className="card-title">
+              <Plug size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              Connect Any AI Client or SDK
+            </h2>
+            <p className="card-desc">
+              Independent, zero-API-key local workbench. Connect over MCP (34 <code>browserusable_*</code>{' '}
+              tools), REST API (<code>/api/v1</code>), or JS/Python SDKs.
+            </p>
           </div>
-          <a className="btn btn-sm" href="/api/v1/openapi.json" target="_blank" rel="noreferrer">OpenAPI 3.1 Spec</a>
+          <a className="btn btn-sm" href="/api/v1/openapi.json" target="_blank" rel="noreferrer">
+            OpenAPI 3.1 Spec
+          </a>
         </div>
 
         <div className="tabs">
           {(['http', 'stdio', 'curl', 'python', 'js'] as const).map((t) => (
-            <button key={t} className={`tab ${snippetTab === t ? 'active' : ''}`} onClick={() => setSnippetTab(t)}>
-              {t === 'http' ? 'MCP Streamable HTTP' : t === 'stdio' ? 'MCP stdio (Claude/Cursor)' : t === 'curl' ? 'cURL' : t === 'python' ? 'Python SDK' : 'JS/TS SDK'}
+            <button
+              key={t}
+              className={`tab ${snippetTab === t ? 'active' : ''}`}
+              onClick={() => setSnippetTab(t)}
+            >
+              {t === 'http'
+                ? 'MCP Streamable HTTP'
+                : t === 'stdio'
+                  ? 'MCP stdio (Claude/Cursor)'
+                  : t === 'curl'
+                    ? 'cURL'
+                    : t === 'python'
+                      ? 'Python SDK'
+                      : 'JS/TS SDK'}
             </button>
           ))}
         </div>
@@ -120,9 +142,17 @@ console.log(doc.markdown);`,
         <div className="card-header">
           <div>
             <h3 className="card-title tabular">Live MCP Tool Catalog ({tools.length} tools — all free)</h3>
-            <p className="card-desc">Every tool works over stdio, Streamable HTTP (<code>/mcp</code>), and SSE (<code>/sse</code>).</p>
+            <p className="card-desc">
+              Every tool works over stdio, Streamable HTTP (<code>/mcp</code>), and SSE (<code>/sse</code>).
+            </p>
           </div>
-          <input className="input" style={{ width: 220 }} placeholder="Filter tools..." value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <input
+            className="input"
+            style={{ width: 220 }}
+            placeholder="Filter tools..."
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
         </div>
 
         <div className="row" style={{ marginBottom: 14 }}>
@@ -140,7 +170,9 @@ console.log(doc.markdown);`,
                 <code style={{ fontWeight: 600, fontSize: 12.5, color: 'var(--accent)' }}>{t.name}</code>
                 <div className="row" style={{ gap: 5 }}>
                   <span className="badge badge-muted">{t.group}</span>
-                  <span className={`badge ${t.readOnly ? 'badge-green' : 'badge-amber'}`}>{t.readOnly ? 'read' : 'write'}</span>
+                  <span className={`badge ${t.readOnly ? 'badge-green' : 'badge-amber'}`}>
+                    {t.readOnly ? 'read' : 'write'}
+                  </span>
                 </div>
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{t.description}</div>

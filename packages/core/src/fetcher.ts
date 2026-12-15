@@ -3,7 +3,12 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import zlib from 'node:zlib';
-import { formatCookieHeaderForUrl, type LegacyOrScopedCookies, mergeSetCookies, type StoredCookie } from './cookies.js';
+import {
+  formatCookieHeaderForUrl,
+  type LegacyOrScopedCookies,
+  mergeSetCookies,
+  type StoredCookie,
+} from './cookies.js';
 import { assertSafeUrl, isPrivateIpv4, isPrivateIpv6 } from './security.js';
 import type { BrowserUsableConfig } from './types.js';
 
@@ -17,6 +22,8 @@ export interface FetchPageResponse {
   contentType: string;
   redirectChain: string[];
   setCookies: string[];
+  setCookiesByHop: Array<{ url: string; setCookies: string[] }>;
+  cookies: StoredCookie[];
 }
 
 export class DomainRateLimiter {
@@ -58,13 +65,20 @@ export function decodeBody(buf: Buffer, contentType: string): string {
   return buf.toString('utf8');
 }
 
-function decompressBody(buf: Buffer, contentEncoding: string): Buffer {
+export function decompressBody(buf: Buffer, contentEncoding: string, maxOutputLength: number): Buffer {
   const enc = contentEncoding.toLowerCase().trim();
+  const opts = { maxOutputLength };
   try {
-    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf);
-    if (enc === 'deflate') return zlib.inflateSync(buf);
-    if (enc === 'br') return zlib.brotliDecompressSync(buf);
-  } catch {
+    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf, opts);
+    if (enc === 'deflate') return zlib.inflateSync(buf, opts);
+    if (enc === 'br') return zlib.brotliDecompressSync(buf, opts);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new Error(`Response body exceeded maxBytes (${maxOutputLength}) after ${enc} decompression`, {
+        cause: err,
+      });
+    }
     return buf;
   }
   return buf;
@@ -74,21 +88,21 @@ async function resolvePinnedAddress(hostname: string): Promise<{ address: string
   const clean = hostname.replace(/^\[|\]$/g, '');
   const ipVer = net.isIP(clean);
   if (ipVer === 4) {
-    if (isPrivateIpv4(clean)) throw new Error(`SSRF blocked: private/internal IPv4 address "${clean}"`);
+    if (isPrivateIpv4(clean)) throw new Error(`Blocked private/internal IPv4 address "${clean}"`);
     return { address: clean, family: 4 };
   }
   if (ipVer === 6) {
-    if (isPrivateIpv6(clean)) throw new Error(`SSRF blocked: private/internal IPv6 address "${clean}"`);
+    if (isPrivateIpv6(clean)) throw new Error(`Blocked private/internal IPv6 address "${clean}"`);
     return { address: clean, family: 6 };
   }
   const addrs = await dns.lookup(clean, { all: true, verbatim: true });
   if (addrs.length === 0) throw new Error(`DNS resolution failed for "${hostname}"`);
   for (const a of addrs) {
     if (a.family === 4 && isPrivateIpv4(a.address)) {
-      throw new Error(`SSRF blocked: hostname "${hostname}" resolves to private IPv4 ${a.address}`);
+      throw new Error(`Blocked hostname "${hostname}": resolves to private IPv4 ${a.address}`);
     }
     if (a.family === 6 && isPrivateIpv6(a.address)) {
-      throw new Error(`SSRF blocked: hostname "${hostname}" resolves to private IPv6 ${a.address}`);
+      throw new Error(`Blocked hostname "${hostname}": resolves to private IPv6 ${a.address}`);
     }
   }
   return { address: addrs[0].address, family: addrs[0].family === 6 ? 6 : 4 };
@@ -147,6 +161,7 @@ async function pinnedNodeFetch(
         const chunks: Buffer[] = [];
         let total = 0;
         let truncated = false;
+        let finished = false;
         res.on('data', (chunk: Buffer) => {
           if (truncated) return;
           total += chunk.byteLength;
@@ -159,7 +174,13 @@ async function pinnedNodeFetch(
           }
           chunks.push(chunk);
         });
-        const finish = () => {
+        const finish = (premature: boolean) => {
+          if (finished) return;
+          finished = true;
+          if (premature && !truncated) {
+            reject(new Error('Connection closed prematurely before response completed'));
+            return;
+          }
           const headersObj: Record<string, string> = {};
           const setCookies: string[] = [];
           for (const [k, v] of Object.entries(res.headers)) {
@@ -174,15 +195,25 @@ async function pinnedNodeFetch(
             }
           }
           const rawBuf = Buffer.concat(chunks);
-          const body =
-            truncated || !headersObj['content-encoding']
-              ? rawBuf
-              : decompressBody(rawBuf, headersObj['content-encoding']);
+          let body: Buffer;
+          try {
+            body =
+              truncated || !headersObj['content-encoding']
+                ? rawBuf
+                : decompressBody(rawBuf, headersObj['content-encoding'], init.maxBytes);
+          } catch (err) {
+            reject(err);
+            return;
+          }
           resolve({ status: res.statusCode ?? 0, headers: headersObj, setCookies, body });
         };
-        res.on('end', finish);
-        res.on('close', finish);
-        res.on('error', reject);
+        res.on('end', () => finish(false));
+        res.on('close', () => finish(true));
+        res.on('error', (err) => {
+          if (finished) return;
+          finished = true;
+          reject(err);
+        });
       }
     );
     req.on('timeout', () => {
@@ -224,11 +255,14 @@ export class SmartFetcher {
     let lastError: Error | null = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        let currentUrl = (await assertSafeUrl(rawUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork })).toString();
+        let currentUrl = (
+          await assertSafeUrl(rawUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork })
+        ).toString();
         let method = options.method ?? 'GET';
         let body = options.body;
         const redirectChain: string[] = [];
         const allSetCookies: string[] = [];
+        const setCookiesByHop: Array<{ url: string; setCookies: string[] }> = [];
         let jar: StoredCookie[] = mergeSetCookies(options.cookies, [], currentUrl);
 
         for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -312,6 +346,7 @@ export class SmartFetcher {
 
           if (setCookies.length > 0) {
             allSetCookies.push(...setCookies);
+            setCookiesByHop.push({ url: currentUrl, setCookies });
             jar = mergeSetCookies(jar, setCookies, currentUrl);
           }
 
@@ -331,11 +366,7 @@ export class SmartFetcher {
           const contentType = headersObj['content-type'] ?? '';
 
           // Retry transient 429 / 502 / 503 / 504 on idempotent GET
-          if (
-            method === 'GET' &&
-            [429, 502, 503, 504].includes(status) &&
-            attempt < retries
-          ) {
+          if (method === 'GET' && [429, 502, 503, 504].includes(status) && attempt < retries) {
             const retryAfter = Number.parseFloat(headersObj['retry-after'] ?? '');
             const backoff = Number.isFinite(retryAfter)
               ? Math.min(retryAfter * 1000, 5000)
@@ -354,6 +385,8 @@ export class SmartFetcher {
             contentType,
             redirectChain,
             setCookies: allSetCookies,
+            setCookiesByHop,
+            cookies: jar,
           };
         }
         throw new Error(`Too many redirects (>${maxRedirects}) fetching ${rawUrl}`);
@@ -362,7 +395,8 @@ export class SmartFetcher {
         const causeMsg = rawErr.cause?.message || rawErr.cause?.code;
         if (causeMsg && rawErr.message === 'fetch failed') {
           const hint =
-            rawErr.cause?.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || rawErr.cause?.code === 'SELF_SIGNED_CERT_IN_CHAIN'
+            rawErr.cause?.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+            rawErr.cause?.code === 'SELF_SIGNED_CERT_IN_CHAIN'
               ? ' (hint: set NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt if running behind a proxy)'
               : '';
           lastError = new Error(`fetch failed: ${causeMsg}${hint}`);
@@ -370,12 +404,13 @@ export class SmartFetcher {
           lastError = rawErr;
         }
         const msg = lastError.message || '';
-        // Never retry SSRF blocks or invalid URLs
+        // Never retry SSRF blocks, invalid URLs, or decompression bombs
         if (
           msg.startsWith('Blocked ') ||
           msg.startsWith('Invalid URL') ||
           msg.startsWith('Disallowed protocol') ||
-          msg.startsWith('URLs with embedded')
+          msg.startsWith('URLs with embedded') ||
+          msg.startsWith('Response body exceeded ')
         ) {
           throw lastError;
         }

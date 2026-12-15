@@ -13,9 +13,7 @@ const METADATA_HOSTNAMES = new Set([
 export function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) throw new Error('URL is empty');
-  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
-    ? trimmed
-    : `https://${trimmed}`;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
   const parsed = new URL(withScheme);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`Disallowed protocol "${parsed.protocol}" (only http/https are supported)`);
@@ -60,7 +58,10 @@ function parseIpv6Hextets(raw: string): number[] | null {
   if (dblIdx !== -1) {
     if (ip.indexOf('::', dblIdx + 1) !== -1) return null;
     const left = ip.slice(0, dblIdx).split(':').filter(Boolean);
-    const right = ip.slice(dblIdx + 2).split(':').filter(Boolean);
+    const right = ip
+      .slice(dblIdx + 2)
+      .split(':')
+      .filter(Boolean);
     const missing = 8 - (left.length + right.length);
     if (missing < 1) return null;
     const full = [...left, ...Array(missing).fill('0'), ...right];
@@ -84,7 +85,7 @@ export function isPrivateIpv6(ip: string): boolean {
 
   const allZeroPrefix6 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
   // Unspecified :: or loopback ::1
-  if (allZeroPrefix6 && (h[6] === 0 && (h[7] === 0 || h[7] === 1))) return true;
+  if (allZeroPrefix6 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
   // IPv4-compatible ::a.b.c.d
   if (allZeroPrefix6) return isPrivateIpv4(hextetsToIpv4(h[6], h[7]));
   // IPv4-mapped ::ffff:a.b.c.d or ::ffff:7f00:1
@@ -151,12 +152,16 @@ export async function assertSafeUrl(
     hostname.endsWith('.local') ||
     METADATA_HOSTNAMES.has(hostname)
   ) {
-    throw new Error(`Blocked private/metadata host "${hostname}" (set BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true to allow local targets)`);
+    throw new Error(
+      `Blocked private/metadata host "${hostname}" (set BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true to allow local targets)`
+    );
   }
 
   if (net.isIP(hostname)) {
     if (isPrivateIp(hostname)) {
-      throw new Error(`Blocked private IP "${hostname}" (set BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true to allow local targets)`);
+      throw new Error(
+        `Blocked private IP "${hostname}" (set BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true to allow local targets)`
+      );
     }
     return url;
   }
@@ -272,7 +277,18 @@ export function getRootDomain(hostname: string): string {
   const parts = clean.split('.');
   if (parts.length <= 2) return clean;
   // Handle common two-part public suffixes
-  const twoPart = new Set(['co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'co.jp', 'com.br', 'co.in', 'co.nz']);
+  const twoPart = new Set([
+    'co.uk',
+    'org.uk',
+    'ac.uk',
+    'gov.uk',
+    'com.au',
+    'net.au',
+    'co.jp',
+    'com.br',
+    'co.in',
+    'co.nz',
+  ]);
   const lastTwo = parts.slice(-2).join('.');
   if (twoPart.has(lastTwo) && parts.length >= 3) {
     return parts.slice(-3).join('.');

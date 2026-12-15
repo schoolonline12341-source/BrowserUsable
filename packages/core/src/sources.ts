@@ -29,11 +29,22 @@ export class SpecializedSourcesService {
         run: async () => {
           const r = await fetch(
             `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&per_page=${perSource}`,
-            { headers: { Accept: 'application/vnd.github+json', 'User-Agent': this.config.defaultUserAgent }, signal: AbortSignal.timeout(10_000) }
+            {
+              headers: { Accept: 'application/vnd.github+json', 'User-Agent': this.config.defaultUserAgent },
+              signal: AbortSignal.timeout(10_000),
+            }
           );
           if (!r.ok) return [];
           const d = (await r.json()) as {
-            items?: Array<{ full_name: string; html_url: string; description?: string; stargazers_count: number; language?: string; updated_at?: string; topics?: string[] }>;
+            items?: Array<{
+              full_name: string;
+              html_url: string;
+              description?: string;
+              stargazers_count: number;
+              language?: string;
+              updated_at?: string;
+              topics?: string[];
+            }>;
           };
           return (d.items ?? []).map((x, i) => ({
             title: x.full_name,
@@ -53,17 +64,30 @@ export class SpecializedSourcesService {
         run: async () => {
           const r = await fetch(
             `https://api.github.com/search/issues?q=${encodeURIComponent(query)}&per_page=${Math.min(perSource, 6)}`,
-            { headers: { Accept: 'application/vnd.github+json', 'User-Agent': this.config.defaultUserAgent }, signal: AbortSignal.timeout(10_000) }
+            {
+              headers: { Accept: 'application/vnd.github+json', 'User-Agent': this.config.defaultUserAgent },
+              signal: AbortSignal.timeout(10_000),
+            }
           );
           if (!r.ok) return [];
           const d = (await r.json()) as {
-            items?: Array<{ title: string; html_url: string; body?: string; state: string; comments: number; updated_at?: string; pull_request?: unknown }>;
+            items?: Array<{
+              title: string;
+              html_url: string;
+              body?: string;
+              state: string;
+              comments: number;
+              updated_at?: string;
+              pull_request?: unknown;
+            }>;
           };
           return (d.items ?? []).map((x, i) => ({
             title: `${x.pull_request ? '[PR]' : '[Issue]'} ${x.title}`,
             url: x.html_url,
             source: 'github-issue' as const,
-            snippet: (x.body ?? '').replace(/\s+/g, ' ').slice(0, 240) || `State: ${x.state}, ${x.comments} comments`,
+            snippet:
+              (x.body ?? '').replace(/\s+/g, ' ').slice(0, 240) ||
+              `State: ${x.state}, ${x.comments} comments`,
             score: Math.round((85 - i * 5 + Math.min(x.comments, 30) * 0.5) * 10) / 10,
             updatedAt: x.updated_at,
             extra: { state: x.state, comments: x.comments },
@@ -79,11 +103,23 @@ export class SpecializedSourcesService {
           );
           if (!r.ok) return [];
           const d = (await r.json()) as {
-            objects?: Array<{ package: { name: string; version: string; description?: string; links?: { npm?: string; repository?: string }; date?: string }; score?: { final?: number } }>;
+            objects?: Array<{
+              package: {
+                name: string;
+                version: string;
+                description?: string;
+                links?: { npm?: string; repository?: string };
+                date?: string;
+              };
+              score?: { final?: number };
+            }>;
           };
           return (d.objects ?? []).map((o) => ({
             title: `npm: ${o.package.name}@${o.package.version}`,
-            url: o.package.links?.repository || o.package.links?.npm || `https://www.npmjs.com/package/${o.package.name}`,
+            url:
+              o.package.links?.repository ||
+              o.package.links?.npm ||
+              `https://www.npmjs.com/package/${o.package.name}`,
             source: 'npm' as const,
             snippet: o.package.description || 'npm package',
             score: Math.round((o.score?.final ?? 0.5) * 900) / 10,
@@ -100,10 +136,20 @@ export class SpecializedSourcesService {
           );
           if (!r.ok) return [];
           const d = (await r.json()) as {
-            items?: Array<{ title: string; link: string; score: number; answer_count: number; is_answered: boolean; tags?: string[] }>;
+            items?: Array<{
+              title: string;
+              link: string;
+              score: number;
+              answer_count: number;
+              is_answered: boolean;
+              tags?: string[];
+            }>;
           };
           return (d.items ?? []).map((x, i) => ({
-            title: x.title.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&quot;/g, '"').replace(/&amp;/g, '&'),
+            title: x.title
+              .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+              .replace(/&quot;/g, '"')
+              .replace(/&amp;/g, '&'),
             url: x.link,
             source: 'stackexchange' as const,
             snippet: `${x.is_answered ? 'Answered' : 'Open'} · ${x.answer_count} answers · score ${x.score} · tags: ${(x.tags ?? []).join(', ')}`,
@@ -120,7 +166,14 @@ export class SpecializedSourcesService {
           );
           if (!r.ok) return [];
           const d = (await r.json()) as {
-            hits?: Array<{ title?: string; url?: string; objectID: string; points?: number; num_comments?: number; created_at?: string }>;
+            hits?: Array<{
+              title?: string;
+              url?: string;
+              objectID: string;
+              points?: number;
+              num_comments?: number;
+              created_at?: string;
+            }>;
           };
           return (d.hits ?? [])
             .filter((h) => h.title)
@@ -164,7 +217,14 @@ export class SpecializedSourcesService {
       createdAt: new Date().toISOString(),
     });
 
-    return { success: true, query, results: sliced, providersUsed, durationMs, warnings: warnings.length > 0 ? warnings : undefined };
+    return {
+      success: true,
+      query,
+      results: sliced,
+      providersUsed,
+      durationMs,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    };
   }
 
   async govSearch(query: string, limit = 10): Promise<GovSearchResult> {
@@ -231,7 +291,17 @@ export class SpecializedSourcesService {
     };
   }
 
-  async researchSearchPapers(query: string, limit = 10): Promise<{ success: boolean; query: string; papers: ResearchPaper[]; providersUsed: string[]; durationMs: number; warnings?: string[] }> {
+  async researchSearchPapers(
+    query: string,
+    limit = 10
+  ): Promise<{
+    success: boolean;
+    query: string;
+    papers: ResearchPaper[];
+    providersUsed: string[];
+    durationMs: number;
+    warnings?: string[];
+  }> {
     const start = Date.now();
     const papers: ResearchPaper[] = [];
     const providersUsed: string[] = [];
@@ -250,7 +320,11 @@ export class SpecializedSourcesService {
           publication_date?: string;
           cited_by_count?: number;
           abstract_inverted_index?: Record<string, number[]>;
-          primary_location?: { source?: { display_name?: string }; landing_page_url?: string; pdf_url?: string };
+          primary_location?: {
+            source?: { display_name?: string };
+            landing_page_url?: string;
+            pdf_url?: string;
+          };
           open_access?: { is_oa?: boolean; oa_url?: string };
           authorships?: Array<{ author?: { display_name?: string } }>;
           topics?: Array<{ display_name?: string }>;
@@ -269,7 +343,10 @@ export class SpecializedSourcesService {
         return {
           id: w.id.split('/').pop() ?? w.id,
           title: w.title,
-          authors: (w.authorships ?? []).map((a) => a.author?.display_name ?? '').filter(Boolean).slice(0, 10),
+          authors: (w.authorships ?? [])
+            .map((a) => a.author?.display_name ?? '')
+            .filter(Boolean)
+            .slice(0, 10),
           abstract,
           year: w.publication_year,
           publishedDate: w.publication_date,
@@ -280,7 +357,10 @@ export class SpecializedSourcesService {
           citedByCount: w.cited_by_count,
           source: 'openalex' as const,
           openAccess: w.open_access?.is_oa,
-          topics: (w.topics ?? []).map((t) => t.display_name ?? '').filter(Boolean).slice(0, 5),
+          topics: (w.topics ?? [])
+            .map((t) => t.display_name ?? '')
+            .filter(Boolean)
+            .slice(0, 5),
         };
       });
     };
@@ -293,7 +373,9 @@ export class SpecializedSourcesService {
       const parsed = this.xml.parse(xmlText) as { feed?: { entry?: unknown } };
       const entriesRaw = parsed.feed?.entry;
       if (!entriesRaw) return [];
-      const entries = (Array.isArray(entriesRaw) ? entriesRaw : [entriesRaw]) as Array<Record<string, unknown>>;
+      const entries = (Array.isArray(entriesRaw) ? entriesRaw : [entriesRaw]) as Array<
+        Record<string, unknown>
+      >;
       return entries.map((e) => {
         const idUrl = String(e.id ?? '');
         const arxivId = idUrl.split('/abs/').pop() ?? idUrl;
@@ -304,9 +386,13 @@ export class SpecializedSourcesService {
         return {
           id: `arxiv:${arxivId}`,
           arxivId,
-          title: String(e.title ?? '').replace(/\s+/g, ' ').trim(),
+          title: String(e.title ?? '')
+            .replace(/\s+/g, ' ')
+            .trim(),
           authors,
-          abstract: String(e.summary ?? '').replace(/\s+/g, ' ').trim(),
+          abstract: String(e.summary ?? '')
+            .replace(/\s+/g, ' ')
+            .trim(),
           publishedDate: e.published ? String(e.published).slice(0, 10) : undefined,
           year: e.published ? Number.parseInt(String(e.published).slice(0, 4), 10) : undefined,
           url: idUrl,
@@ -356,7 +442,9 @@ export class SpecializedSourcesService {
     };
   }
 
-  async researchInspectPaper(identifier: string): Promise<{ success: boolean; paper?: ResearchPaper; error?: string }> {
+  async researchInspectPaper(
+    identifier: string
+  ): Promise<{ success: boolean; paper?: ResearchPaper; error?: string }> {
     const clean = identifier.trim();
     try {
       let url: string;
@@ -384,9 +472,13 @@ export class SpecializedSourcesService {
           paper: {
             id: `arxiv:${aid}`,
             arxivId: aid,
-            title: String(e.title ?? '').replace(/\s+/g, ' ').trim(),
+            title: String(e.title ?? '')
+              .replace(/\s+/g, ' ')
+              .trim(),
             authors,
-            abstract: String(e.summary ?? '').replace(/\s+/g, ' ').trim(),
+            abstract: String(e.summary ?? '')
+              .replace(/\s+/g, ' ')
+              .trim(),
             publishedDate: e.published ? String(e.published).slice(0, 10) : undefined,
             year: e.published ? Number.parseInt(String(e.published).slice(0, 4), 10) : undefined,
             url: idUrl,
@@ -397,7 +489,9 @@ export class SpecializedSourcesService {
         };
       } else {
         const search = await this.researchSearchPapers(clean, 1);
-        return search.papers[0] ? { success: true, paper: search.papers[0] } : { success: false, error: 'Paper not found' };
+        return search.papers[0]
+          ? { success: true, paper: search.papers[0] }
+          : { success: false, error: 'Paper not found' };
       }
 
       const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
@@ -412,13 +506,17 @@ export class SpecializedSourcesService {
         }
         abstract = words.filter(Boolean).join(' ');
       }
-      const primary = w.primary_location as { source?: { display_name?: string }; landing_page_url?: string; pdf_url?: string } | undefined;
+      const primary = w.primary_location as
+        { source?: { display_name?: string }; landing_page_url?: string; pdf_url?: string } | undefined;
       const oa = w.open_access as { is_oa?: boolean; oa_url?: string } | undefined;
       const authorships = (w.authorships as Array<{ author?: { display_name?: string } }>) ?? [];
       return {
         success: true,
         paper: {
-          id: String(w.id ?? '').split('/').pop() ?? clean,
+          id:
+            String(w.id ?? '')
+              .split('/')
+              .pop() ?? clean,
           title: String(w.title ?? ''),
           authors: authorships.map((a) => a.author?.display_name ?? '').filter(Boolean),
           abstract,
@@ -438,18 +536,25 @@ export class SpecializedSourcesService {
     }
   }
 
-  async researchRelatedPapers(identifier: string, limit = 8): Promise<{ success: boolean; related: ResearchPaper[]; error?: string }> {
+  async researchRelatedPapers(
+    identifier: string,
+    limit = 8
+  ): Promise<{ success: boolean; related: ResearchPaper[]; error?: string }> {
     const inspected = await this.researchInspectPaper(identifier);
     if (!inspected.success || !inspected.paper) {
       return { success: false, related: [], error: inspected.error ?? 'Paper not found' };
     }
     const q = inspected.paper.title.split(/\s+/).slice(0, 8).join(' ');
     const found = await this.researchSearchPapers(q, limit + 1);
-    const filtered = found.papers.filter((p) => p.title.toLowerCase() !== inspected.paper!.title.toLowerCase()).slice(0, limit);
+    const filtered = found.papers
+      .filter((p) => p.title.toLowerCase() !== inspected.paper!.title.toLowerCase())
+      .slice(0, limit);
     return { success: true, related: filtered };
   }
 
-  async researchLookupProtein(query: string): Promise<{ success: boolean; protein?: ProteinInfo; error?: string }> {
+  async researchLookupProtein(
+    query: string
+  ): Promise<{ success: boolean; protein?: ProteinInfo; error?: string }> {
     try {
       const url = `https://rest.uniprot.org/uniprotkb/search?query=${encodeURIComponent(query)}&format=json&size=1`;
       const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
@@ -469,8 +574,18 @@ export class SpecializedSourcesService {
               note?: { texts?: Array<{ value?: string }> };
             }>;
           }>;
-          uniProtKBCrossReferences?: Array<{ database?: string; id?: string; properties?: Array<{ key?: string; value?: string }> }>;
-          references?: Array<{ citation?: { title?: string; publicationDate?: string; citationCrossReferences?: Array<{ database?: string; id?: string }> } }>;
+          uniProtKBCrossReferences?: Array<{
+            database?: string;
+            id?: string;
+            properties?: Array<{ key?: string; value?: string }>;
+          }>;
+          references?: Array<{
+            citation?: {
+              title?: string;
+              publicationDate?: string;
+              citationCrossReferences?: Array<{ database?: string; id?: string }>;
+            };
+          }>;
         }>;
       };
       const entry = data.results?.[0];

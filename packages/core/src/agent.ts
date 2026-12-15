@@ -8,10 +8,39 @@ import type { AgentJob, AgentOptions, AgentStep, BrowserUsableConfig } from './t
 
 function tokenize(text: string): string[] {
   const stop = new Set([
-    'the', 'and', 'for', 'that', 'this', 'with', 'are', 'from', 'was', 'were',
-    'what', 'which', 'when', 'where', 'who', 'how', 'find', 'list', 'give',
-    'tell', 'about', 'all', 'into', 'your', 'their', 'have', 'has', 'been',
-    'show', 'compare', 'explain', 'please', 'get',
+    'the',
+    'and',
+    'for',
+    'that',
+    'this',
+    'with',
+    'are',
+    'from',
+    'was',
+    'were',
+    'what',
+    'which',
+    'when',
+    'where',
+    'who',
+    'how',
+    'find',
+    'list',
+    'give',
+    'tell',
+    'about',
+    'all',
+    'into',
+    'your',
+    'their',
+    'have',
+    'has',
+    'been',
+    'show',
+    'compare',
+    'explain',
+    'please',
+    'get',
   ]);
   return (text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !stop.has(w));
 }
@@ -133,7 +162,10 @@ export class AgentService {
         });
       }
 
-      const domainPolicy = { allowedDomains: options.allowedDomains, prohibitedDomains: options.prohibitedDomains };
+      const domainPolicy = {
+        allowedDomains: options.allowedDomains,
+        prohibitedDomains: options.prohibitedDomains,
+      };
       const targets = [...candidates.values()]
         .filter((c) => isUrlAllowedByPolicy(c.url, domainPolicy))
         .sort((a, b) => b.score - a.score)
@@ -200,13 +232,16 @@ export class AgentService {
 
       if (llmStatus.configured && corpus.length > 0) {
         const context = corpus
-          .map((c, i) => `### Source ${i + 1}: ${c.title ?? c.url}\nURL: ${c.url}\n${c.markdown.slice(0, 4500)}`)
+          .map(
+            (c, i) => `### Source ${i + 1}: ${c.title ?? c.url}\nURL: ${c.url}\n${c.markdown.slice(0, 4500)}`
+          )
           .join('\n\n');
         const schemaInstruction = options.schema
           ? `\nAlso return a JSON object matching this schema:\n${JSON.stringify(options.schema, null, 2)}\nRespond as JSON with keys "answer" (string) and "structured" (object matching schema).`
           : '';
         const llmResp = await completeWithLlm(this.config, {
-          systemPrompt: 'You are a precise research agent. Answer strictly from the provided web sources and cite URLs inline.',
+          systemPrompt:
+            'You are a precise research agent. Answer strictly from the provided web sources and cite URLs inline.',
           userPrompt: `Task: ${options.prompt}${schemaInstruction}\n\nSources:\n${context}`,
           jsonMode: Boolean(options.schema),
         });
@@ -244,9 +279,13 @@ export class AgentService {
             if (key.toLowerCase().includes('source')) {
               built[key] = corpus.map((c) => c.url);
             } else if (key.toLowerCase().includes('summary') || key.toLowerCase().includes('answer')) {
-              built[key] = topEvidence.slice(0, 3).map((e) => e.snippet).join(' ');
+              built[key] = topEvidence
+                .slice(0, 3)
+                .map((e) => e.snippet)
+                .join(' ');
             } else {
-              built[key] = topEvidence.find((e) => e.snippet.toLowerCase().includes(key.toLowerCase()))?.snippet ?? null;
+              built[key] =
+                topEvidence.find((e) => e.snippet.toLowerCase().includes(key.toLowerCase()))?.snippet ?? null;
             }
           }
           structured = built;

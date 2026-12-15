@@ -76,15 +76,26 @@ export function InteractView() {
 
   const policyPayload = () => ({
     profile: profile.trim() || undefined,
-    allowedDomains: allowedDomains.trim() ? allowedDomains.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
-    prohibitedDomains: prohibitedDomains.trim() ? prohibitedDomains.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+    allowedDomains: allowedDomains.trim()
+      ? allowedDomains
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined,
+    prohibitedDomains: prohibitedDomains.trim()
+      ? prohibitedDomains
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined,
   });
 
   const callInteract = async (body: Record<string, unknown>, forceNew = false) => {
     setLoading(true);
     setError('');
     try {
-      const endpoint = session?.sessionId && !forceNew ? `/api/v1/session/${session.sessionId}` : '/api/v1/session';
+      const endpoint =
+        session?.sessionId && !forceNew ? `/api/v1/session/${session.sessionId}` : '/api/v1/session';
       const res = await apiFetch<InteractPayload>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ ...policyPayload(), ...body }),
@@ -114,7 +125,9 @@ export function InteractView() {
               Stateful Multi-Tab Session (Indexed AX Tree)
             </h2>
             <p className="card-desc">
-              Navigate by numeric element index <code>[N]</code>, manage multiple tabs, persist named cookie profiles, enforce domain allow/prohibit policies, and inspect <code>stateDiff</code> + replayable action logs.
+              Navigate by numeric element index <code>[N]</code>, manage multiple tabs, persist named cookie
+              profiles, enforce domain allow/prohibit policies, and inspect <code>stateDiff</code> +
+              replayable action logs.
             </p>
           </div>
           <div className="row">
@@ -133,15 +146,33 @@ export function InteractView() {
           <div className="grid-3" style={{ marginBottom: 12 }}>
             <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Cookie Profile Name
-              <input className="input mono" style={{ width: '100%', marginTop: 4 }} value={profile} onChange={(e) => setProfile(e.target.value)} placeholder="e.g. research-bot" />
+              <input
+                className="input mono"
+                style={{ width: '100%', marginTop: 4 }}
+                value={profile}
+                onChange={(e) => setProfile(e.target.value)}
+                placeholder="e.g. research-bot"
+              />
             </label>
             <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Allowed Domains (comma-sep)
-              <input className="input mono" style={{ width: '100%', marginTop: 4 }} value={allowedDomains} onChange={(e) => setAllowedDomains(e.target.value)} placeholder="github.com, *.npmjs.com" />
+              <input
+                className="input mono"
+                style={{ width: '100%', marginTop: 4 }}
+                value={allowedDomains}
+                onChange={(e) => setAllowedDomains(e.target.value)}
+                placeholder="github.com, *.npmjs.com"
+              />
             </label>
             <label style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Prohibited Domains (comma-sep)
-              <input className="input mono" style={{ width: '100%', marginTop: 4 }} value={prohibitedDomains} onChange={(e) => setProhibitedDomains(e.target.value)} placeholder="ads.example.com" />
+              <input
+                className="input mono"
+                style={{ width: '100%', marginTop: 4 }}
+                value={prohibitedDomains}
+                onChange={(e) => setProhibitedDomains(e.target.value)}
+                placeholder="ads.example.com"
+              />
             </label>
           </div>
         )}
@@ -154,7 +185,12 @@ export function InteractView() {
               void callInteract({ url: url.trim() }, true);
             }}
           >
-            <input className="input flex-1 mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" />
+            <input
+              className="input flex-1 mono"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://example.com"
+            />
             <button className="btn btn-primary" type="submit" disabled={loading}>
               {loading ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
               Open Session
@@ -168,7 +204,12 @@ export function InteractView() {
                   <div
                     key={t.id}
                     className={`pill ${t.active ? 'selected' : ''}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, paddingRight: session.tabs!.length > 1 ? 6 : undefined }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingRight: session.tabs!.length > 1 ? 6 : undefined,
+                    }}
                   >
                     <button
                       type="button"
@@ -187,7 +228,14 @@ export function InteractView() {
                       }}
                     >
                       <span className="mono">{t.id}</span>
-                      <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span
+                        style={{
+                          maxWidth: 160,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {t.title || t.url}
                       </span>
                     </button>
@@ -265,7 +313,12 @@ export function InteractView() {
             <div className="card-header">
               <div>
                 <h3 className="card-title">{session.title || session.url}</h3>
-                <div className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>{session.url}</div>
+                <div
+                  className="mono"
+                  style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}
+                >
+                  {session.url}
+                </div>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 {session.profile && <span className="badge badge-green">profile: {session.profile}</span>}
@@ -273,19 +326,46 @@ export function InteractView() {
               </div>
             </div>
 
-            <div style={{ padding: '8px 12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6, marginBottom: 10, fontSize: 12.5 }}>
+            <div
+              style={{
+                padding: '8px 12px',
+                background: 'var(--bg)',
+                border: '1px solid var(--border)',
+                borderRadius: 6,
+                marginBottom: 10,
+                fontSize: 12.5,
+              }}
+            >
               {session.output}
             </div>
 
             {session.stateDiff && (
-              <div style={{ padding: '6px 10px', background: 'var(--accent-soft)', border: '1px solid rgba(249,115,22,0.2)', borderRadius: 6, marginBottom: 10, fontSize: 12 }}>
+              <div
+                style={{
+                  padding: '6px 10px',
+                  background: 'var(--accent-soft)',
+                  border: '1px solid rgba(249,115,22,0.2)',
+                  borderRadius: 6,
+                  marginBottom: 10,
+                  fontSize: 12,
+                }}
+              >
                 <strong style={{ color: 'var(--accent)' }}>State Diff: </strong>
                 {session.stateDiff.summary}
               </div>
             )}
 
             {session.warnings && session.warnings.length > 0 && (
-              <div style={{ padding: '6px 10px', background: 'var(--amber-soft)', color: 'var(--amber)', borderRadius: 6, marginBottom: 10, fontSize: 12 }}>
+              <div
+                style={{
+                  padding: '6px 10px',
+                  background: 'var(--amber-soft)',
+                  color: 'var(--amber)',
+                  borderRadius: 6,
+                  marginBottom: 10,
+                  fontSize: 12,
+                }}
+              >
                 {session.warnings.join(' · ')}
               </div>
             )}
@@ -294,16 +374,30 @@ export function InteractView() {
               <button className={`tab ${leftTab === 'ax' ? 'active' : ''}`} onClick={() => setLeftTab('ax')}>
                 AX Tree
               </button>
-              <button className={`tab ${leftTab === 'markdown' ? 'active' : ''}`} onClick={() => setLeftTab('markdown')}>
+              <button
+                className={`tab ${leftTab === 'markdown' ? 'active' : ''}`}
+                onClick={() => setLeftTab('markdown')}
+              >
                 Markdown
               </button>
-              <button className={`tab ${leftTab === 'log' ? 'active' : ''}`} onClick={() => setLeftTab('log')}>
+              <button
+                className={`tab ${leftTab === 'log' ? 'active' : ''}`}
+                onClick={() => setLeftTab('log')}
+              >
                 Replay Log ({session.actionLog?.length ?? 0})
               </button>
             </div>
 
-            {leftTab === 'ax' && <pre className="code-block" style={{ maxHeight: 380 }}>{session.axState ?? 'No AX state returned'}</pre>}
-            {leftTab === 'markdown' && <pre className="code-block" style={{ maxHeight: 380 }}>{session.markdown}</pre>}
+            {leftTab === 'ax' && (
+              <pre className="code-block" style={{ maxHeight: 380 }}>
+                {session.axState ?? 'No AX state returned'}
+              </pre>
+            )}
+            {leftTab === 'markdown' && (
+              <pre className="code-block" style={{ maxHeight: 380 }}>
+                {session.markdown}
+              </pre>
+            )}
             {leftTab === 'log' && (
               <div style={{ maxHeight: 380, overflowY: 'auto' }}>
                 {(session.actionLog ?? []).length === 0 ? (
@@ -312,8 +406,13 @@ export function InteractView() {
                   (session.actionLog ?? []).map((entry, idx) => (
                     <div key={idx} className="result-item" style={{ padding: '7px 10px' }}>
                       <div className="row" style={{ justifyContent: 'space-between' }}>
-                        <span className="badge badge-muted mono">{entry.tabId} · {entry.action.type}{entry.action.index !== undefined ? ` [${entry.action.index}]` : ''}</span>
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{entry.timestamp.slice(11, 19)}</span>
+                        <span className="badge badge-muted mono">
+                          {entry.tabId} · {entry.action.type}
+                          {entry.action.index !== undefined ? ` [${entry.action.index}]` : ''}
+                        </span>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {entry.timestamp.slice(11, 19)}
+                        </span>
                       </div>
                       <div style={{ fontSize: 12, marginTop: 4 }}>{entry.summary}</div>
                     </div>
@@ -330,12 +429,24 @@ export function InteractView() {
             </div>
             <div style={{ maxHeight: 480, overflowY: 'auto' }}>
               {(session.interactiveElements ?? []).slice(0, 50).map((el) => (
-                <div key={el.index} className="result-item row" style={{ justifyContent: 'space-between', padding: '7px 10px' }}>
+                <div
+                  key={el.index}
+                  className="result-item row"
+                  style={{ justifyContent: 'space-between', padding: '7px 10px' }}
+                >
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="row" style={{ gap: 6 }}>
                       <span className="badge badge-orange mono">[{el.index}]</span>
                       <span className="badge badge-muted">{el.role || el.tag}</span>
-                      <span style={{ fontSize: 12.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {el.text || el.name || el.selector}
                       </span>
                     </div>

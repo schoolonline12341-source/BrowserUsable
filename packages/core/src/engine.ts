@@ -149,7 +149,15 @@ export class BrowserUsableEngine {
     const sources: string[] = [];
     let combinedHtml = '';
     let combinedMd = '';
-    const primaryMeta: { title?: string; description?: string; author?: string; publishedTime?: string; ogImage?: string; jsonLd: unknown[]; url: string } = {
+    const primaryMeta: {
+      title?: string;
+      description?: string;
+      author?: string;
+      publishedTime?: string;
+      ogImage?: string;
+      jsonLd: unknown[];
+      url: string;
+    } = {
       jsonLd: [],
       url: options.urls[0] ?? '',
     };
@@ -169,9 +177,11 @@ export class BrowserUsableEngine {
         combinedMd += `\n\n--- SOURCE: ${doc.metadata.url} ---\n\n${doc.markdown ?? ''}`;
         combinedHtml += `\n${doc.rawHtml ?? ''}`;
         if (!primaryMeta.title && doc.metadata.title) primaryMeta.title = doc.metadata.title;
-        if (!primaryMeta.description && doc.metadata.description) primaryMeta.description = doc.metadata.description;
+        if (!primaryMeta.description && doc.metadata.description)
+          primaryMeta.description = doc.metadata.description;
         if (!primaryMeta.author && doc.metadata.author) primaryMeta.author = doc.metadata.author;
-        if (!primaryMeta.publishedTime && doc.metadata.publishedTime) primaryMeta.publishedTime = doc.metadata.publishedTime;
+        if (!primaryMeta.publishedTime && doc.metadata.publishedTime)
+          primaryMeta.publishedTime = doc.metadata.publishedTime;
         if (doc.metadata.jsonLd) primaryMeta.jsonLd.push(...doc.metadata.jsonLd);
       } else {
         warnings.push(`Failed to fetch ${url}: ${doc.error}`);
@@ -189,7 +199,9 @@ export class BrowserUsableEngine {
     });
 
     if (extracted.mode === 'heuristic') {
-      warnings.push('Extracted using free local heuristics. Set OLLAMA_URL, OPENAI_API_KEY, or ANTHROPIC_API_KEY for LLM-grade extraction.');
+      warnings.push(
+        'Extracted using free local heuristics. Set OLLAMA_URL, OPENAI_API_KEY, or ANTHROPIC_API_KEY for LLM-grade extraction.'
+      );
     }
 
     this.store.recordUsage({
@@ -260,15 +272,29 @@ export class BrowserUsableEngine {
     return this.sources.govSearch(query, limit);
   }
 
-  researchSearchPapers(query: string, limit?: number): Promise<{ success: boolean; query: string; papers: ResearchPaper[]; providersUsed: string[]; durationMs: number; warnings?: string[] }> {
+  researchSearchPapers(
+    query: string,
+    limit?: number
+  ): Promise<{
+    success: boolean;
+    query: string;
+    papers: ResearchPaper[];
+    providersUsed: string[];
+    durationMs: number;
+    warnings?: string[];
+  }> {
     return this.sources.researchSearchPapers(query, limit);
   }
 
-  researchInspectPaper(identifier: string): Promise<{ success: boolean; paper?: ResearchPaper; error?: string }> {
+  researchInspectPaper(
+    identifier: string
+  ): Promise<{ success: boolean; paper?: ResearchPaper; error?: string }> {
     return this.sources.researchInspectPaper(identifier);
   }
 
-  async researchReadPaper(identifier: string): Promise<{ success: boolean; paper?: ResearchPaper; markdown?: string; error?: string }> {
+  async researchReadPaper(
+    identifier: string
+  ): Promise<{ success: boolean; paper?: ResearchPaper; markdown?: string; error?: string }> {
     const inspected = await this.sources.researchInspectPaper(identifier);
     if (!inspected.success || !inspected.paper) {
       return { success: false, error: inspected.error ?? 'Paper not found' };
@@ -294,7 +320,10 @@ export class BrowserUsableEngine {
     return { success: true, paper: p, markdown: lines.join('\n\n') };
   }
 
-  researchRelatedPapers(identifier: string, limit?: number): Promise<{ success: boolean; related: ResearchPaper[]; error?: string }> {
+  researchRelatedPapers(
+    identifier: string,
+    limit?: number
+  ): Promise<{ success: boolean; related: ResearchPaper[]; error?: string }> {
     return this.sources.researchRelatedPapers(identifier, limit);
   }
 
@@ -336,7 +365,13 @@ export class BrowserUsableEngine {
   }
 
   // ---- Skills & Feedback ----
-  saveSkill(input: { name: string; description: string; content: string; domain?: string; tags?: string[] }): SavedSkill {
+  saveSkill(input: {
+    name: string;
+    description: string;
+    content: string;
+    domain?: string;
+    tags?: string[];
+  }): SavedSkill {
     const now = new Date().toISOString();
     const skill: SavedSkill = {
       id: crypto.randomUUID(),

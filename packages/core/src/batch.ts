@@ -86,7 +86,11 @@ export class BatchScrapeService {
     return true;
   }
 
-  private async runBatch(job: BatchScrapeJob, options: BatchScrapeOptions, ctrl: { cancelled: boolean }): Promise<void> {
+  private async runBatch(
+    job: BatchScrapeJob,
+    options: BatchScrapeOptions,
+    ctrl: { cancelled: boolean }
+  ): Promise<void> {
     const concurrency = Math.min(Math.max(options.concurrency ?? this.config.maxConcurrentCrawls, 1), 16);
     const queue = [...job.urls];
     let lastPersistAt = Date.now();
@@ -117,7 +121,9 @@ export class BatchScrapeService {
     };
 
     try {
-      await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, () => worker()));
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, () => worker())
+      );
       if (!ctrl.cancelled) {
         job.status = job.data.length === 0 && job.errors.length > 0 ? 'failed' : 'completed';
         job.updatedAt = new Date().toISOString();

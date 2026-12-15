@@ -10,7 +10,10 @@ export class BrowserUsable {
   private readonly timeoutMs: number;
 
   constructor(options: ClientOptions = {}) {
-    this.apiUrl = (options.apiUrl ?? process.env.BROWSERUSABLE_API_URL ?? 'http://localhost:3002').replace(/\/$/, '');
+    this.apiUrl = (options.apiUrl ?? process.env.BROWSERUSABLE_API_URL ?? 'http://localhost:3002').replace(
+      /\/$/,
+      ''
+    );
     this.apiKey = options.apiKey ?? process.env.BROWSERUSABLE_API_KEY;
     this.timeoutMs = options.timeoutMs ?? 60_000;
   }
@@ -33,10 +36,14 @@ export class BrowserUsable {
   }
 
   async scrape(url: string, options: Record<string, unknown> = {}) {
-    const res = await this.request<{ success: boolean; data: Record<string, unknown> }>('POST', '/api/v1/scrape', {
-      url,
-      ...options,
-    });
+    const res = await this.request<{ success: boolean; data: Record<string, unknown> }>(
+      'POST',
+      '/api/v1/scrape',
+      {
+        url,
+        ...options,
+      }
+    );
     return res.data ?? res;
   }
 
@@ -45,7 +52,10 @@ export class BrowserUsable {
   }
 
   async startCrawl(url: string, options: Record<string, unknown> = {}) {
-    return this.request<{ success: boolean; id: string; url: string }>('POST', '/api/v1/crawl', { url, ...options });
+    return this.request<{ success: boolean; id: string; url: string }>('POST', '/api/v1/crawl', {
+      url,
+      ...options,
+    });
   }
 
   async getCrawlStatus(id: string) {
@@ -74,7 +84,7 @@ export class BrowserUsable {
     const { pollIntervalMs = 400, ...rest } = options;
     const started = await this.startBatch(urls, rest);
     while (true) {
-      const status = (await this.request<{ status: string }>('GET', `/api/v1/batch/${started.id}`));
+      const status = await this.request<{ status: string }>('GET', `/api/v1/batch/${started.id}`);
       if (['completed', 'failed', 'cancelled'].includes(status.status)) return status;
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
@@ -97,7 +107,7 @@ export class BrowserUsable {
     const started = await this.request<{ id: string; status: string }>('POST', '/api/v1/agent', rest);
     if (!wait) return started;
     while (true) {
-      const status = (await this.request<{ status: string }>('GET', `/api/v1/agent/${started.id}`));
+      const status = await this.request<{ status: string }>('GET', `/api/v1/agent/${started.id}`);
       if (['completed', 'failed', 'cancelled'].includes(status.status)) return status;
       await new Promise((r) => setTimeout(r, pollIntervalMs));
     }
@@ -106,7 +116,10 @@ export class BrowserUsable {
   async session(sessionIdOrUrl: string, options: Record<string, unknown> = {}) {
     const isUrl = /^https?:\/\//i.test(sessionIdOrUrl);
     if (isUrl) {
-      return this.request<Record<string, unknown>>('POST', '/api/v1/session', { url: sessionIdOrUrl, ...options });
+      return this.request<Record<string, unknown>>('POST', '/api/v1/session', {
+        url: sessionIdOrUrl,
+        ...options,
+      });
     }
     return this.request<Record<string, unknown>>('POST', `/api/v1/session/${sessionIdOrUrl}`, options);
   }

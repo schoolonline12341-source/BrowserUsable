@@ -4,6 +4,16 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { serve } from '@hono/node-server';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { Hono } from 'hono';
+
+function alreadySentResponse(): Response {
+  const res = new Response(null, { headers: { 'x-hono-already-sent': 'true' } });
+  // Work around @hono/node-server v2.1.13 checking Response cacheKey before x-hono-already-sent:
+  // accessing res.ok flushes getResponseCache(), clearing cacheKey so line 1046 no-ops cleanly.
+  if (typeof RESPONSE_ALREADY_SENT === 'object') {
+    void res.ok;
+  }
+  return res;
+}
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
@@ -28,7 +38,7 @@ const scrapeSchema = z.object({
   onlyMainContent: z.boolean().optional(),
   includeTags: z.array(z.string()).optional(),
   excludeTags: z.array(z.string()).optional(),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   waitFor: z.number().optional(),
   timeout: z.number().optional(),
   maxAge: z.number().optional(),
@@ -39,9 +49,21 @@ const scrapeSchema = z.object({
   includeFrontmatter: z.boolean().optional(),
   removeBase64Images: z.boolean().optional(),
   actions: z.array(z.any()).optional(),
-  extract: z.object({ schema: z.record(z.unknown()).optional(), prompt: z.string().optional(), systemPrompt: z.string().optional() }).optional(),
-  jsonOptions: z.object({ schema: z.record(z.unknown()).optional(), prompt: z.string().optional(), systemPrompt: z.string().optional() }).optional(),
-  schema: z.record(z.unknown()).optional(),
+  extract: z
+    .object({
+      schema: z.record(z.string(), z.unknown()).optional(),
+      prompt: z.string().optional(),
+      systemPrompt: z.string().optional(),
+    })
+    .optional(),
+  jsonOptions: z
+    .object({
+      schema: z.record(z.string(), z.unknown()).optional(),
+      prompt: z.string().optional(),
+      systemPrompt: z.string().optional(),
+    })
+    .optional(),
+  schema: z.record(z.string(), z.unknown()).optional(),
   prompt: z.string().optional(),
   mobile: z.boolean().optional(),
   allowedDomains: z.array(z.string()).optional(),
@@ -75,7 +97,13 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
         }
         return '';
       },
-      allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-BrowserUsable-API-Key', 'Mcp-Session-Id'],
+      allowHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-API-Key',
+        'X-BrowserUsable-API-Key',
+        'Mcp-Session-Id',
+      ],
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     })
   );
@@ -166,11 +194,17 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.get('/api/v1/mcp-tools', (c) => c.json({ profile: mcpProfile, tools: getToolCatalog(mcpProfile) }));
 
   // ---------------- SCRAPE ----------------
-  const handleScrape = async (c: { req: { json(): Promise<unknown> }; json(d: unknown, s?: number): Response }) => {
+  const handleScrape = async (c: {
+    req: { json(): Promise<unknown> };
+    json(d: unknown, s?: number): Response;
+  }) => {
     const body = await c.req.json();
     const parsed = scrapeSchema.safeParse(body);
     if (!parsed.success) {
-      return c.json({ success: false, error: 'Invalid scrape request', details: parsed.error.flatten() }, 400);
+      return c.json(
+        { success: false, error: 'Invalid scrape request', details: z.flattenError(parsed.error) },
+        400
+      );
     }
     const res = await engine.scrape({
       ...parsed.data,
@@ -204,7 +238,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.post('/api/v1/scrape', (c) => handleScrape(c as never));
 
   // ---------------- INTERACT ----------------
-  const parseInteractBody = (body: Record<string, unknown>, overrideScrapeId?: string): Parameters<BrowserUsableEngine['interact']>[0] => ({
+  const parseInteractBody = (
+    body: Record<string, unknown>,
+    overrideScrapeId?: string
+  ): Parameters<BrowserUsableEngine['interact']>[0] => ({
     url: typeof body.url === 'string' ? body.url : undefined,
     sessionId: overrideScrapeId ?? (typeof body.sessionId === 'string' ? body.sessionId : undefined),
     prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
@@ -215,7 +252,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
     secrets: body.secrets && typeof body.secrets === 'object' ? (body.secrets as never) : undefined,
     tabAction:
-      body.tabAction === 'list' || body.tabAction === 'new' || body.tabAction === 'switch' || body.tabAction === 'close'
+      body.tabAction === 'list' ||
+      body.tabAction === 'new' ||
+      body.tabAction === 'switch' ||
+      body.tabAction === 'close'
         ? body.tabAction
         : undefined,
     tabId: typeof body.tabId === 'string' ? body.tabId : undefined,
@@ -241,10 +281,15 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.get('/api/v1/session/:sessionId', (c) => {
     const state = engine.getInteractState(c.req.param('sessionId'));
     if (!state) return c.json({ success: false, error: 'Session not found' }, 404);
-    const { cookies, ...safeState } = state;
+    const { cookies, tabs, ...safeState } = state;
+    const safeTabs = tabs?.map(({ pendingFormValues: _pfv, ...t }) => t);
     return c.json({
       success: true,
-      session: { ...safeState, ...summarizeCookieJar(cookies) },
+      session: {
+        ...safeState,
+        ...(safeTabs ? { tabs: safeTabs } : {}),
+        ...summarizeCookieJar(cookies),
+      },
     });
   });
 
@@ -311,7 +356,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // ---------------- MAP ----------------
-  const handleMap = async (c: { req: { json(): Promise<unknown> }; json(d: unknown, s?: number): Response }) => {
+  const handleMap = async (c: {
+    req: { json(): Promise<unknown> };
+    json(d: unknown, s?: number): Response;
+  }) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.url !== 'string' || !body.url.trim()) {
       return c.json({ success: false, error: 'Provide "url"' }, 400);
@@ -328,14 +376,19 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       excludePaths: Array.isArray(body.excludePaths) ? body.excludePaths.map(String) : undefined,
       maxDepth: typeof body.maxDepth === 'number' ? body.maxDepth : undefined,
       allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
-      prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
+      prohibitedDomains: Array.isArray(body.prohibitedDomains)
+        ? body.prohibitedDomains.map(String)
+        : undefined,
     });
     return c.json(res, res.success ? 200 : 400);
   };
   app.post('/api/v1/map', (c) => handleMap(c as never));
 
   // ---------------- CRAWL ----------------
-  const handleStartCrawl = async (c: { req: { json(): Promise<unknown>; url: string }; json(d: unknown, s?: number): Response }) => {
+  const handleStartCrawl = async (c: {
+    req: { json(): Promise<unknown>; url: string };
+    json(d: unknown, s?: number): Response;
+  }) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.url !== 'string' || !body.url.trim()) {
       return c.json({ success: false, error: 'Provide "url"' }, 400);
@@ -360,7 +413,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
         webhook: typeof body.webhook === 'string' ? body.webhook : undefined,
         scrapeOptions: body.scrapeOptions as Record<string, unknown> | undefined,
         allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
-        prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
+        prohibitedDomains: Array.isArray(body.prohibitedDomains)
+          ? body.prohibitedDomains.map(String)
+          : undefined,
       });
       const base = new URL(c.req.url).origin;
       return c.json({ success: true, id: job.id, url: `${base}/api/v1/crawl/${job.id}` });
@@ -457,7 +512,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // ---------------- SEARCH ----------------
-  const handleSearch = async (c: { req: { json(): Promise<unknown> }; json(d: unknown, s?: number): Response }) => {
+  const handleSearch = async (c: {
+    req: { json(): Promise<unknown> };
+    json(d: unknown, s?: number): Response;
+  }) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     if (typeof body.query !== 'string' || !body.query.trim()) {
       return c.json({ success: false, error: 'Provide "query"' }, 400);
@@ -475,15 +533,47 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   app.post('/api/v1/search', (c) => handleSearch(c as never));
 
   // ---------------- PARSE (JSON or Multipart upload) ----------------
+  const MAX_MULTIPART_FILE_BYTES = 25 * 1024 * 1024;
+  const MAX_MULTIPART_TOTAL_BYTES = 26 * 1024 * 1024; // 25 MB file + 1 MB multipart framing allowance
   app.post('/api/v1/parse', async (c) => {
     const ct = c.req.header('content-type') ?? '';
     if (ct.includes('multipart/form-data')) {
-      const form = await c.req.formData();
+      const cl = Number.parseInt(c.req.header('content-length') ?? '0', 10);
+      if (Number.isFinite(cl) && cl > MAX_MULTIPART_TOTAL_BYTES) {
+        return c.json({ success: false, error: 'Multipart upload exceeds 25 MB limit' }, 413);
+      }
+      let form: FormData;
+      if (c.req.raw.body) {
+        const reader = c.req.raw.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            total += value.byteLength;
+            if (total > MAX_MULTIPART_TOTAL_BYTES) {
+              await reader.cancel().catch(() => undefined);
+              return c.json({ success: false, error: 'Multipart upload exceeds 25 MB limit' }, 413);
+            }
+            chunks.push(value);
+          }
+        }
+        const boundedBuf = Buffer.concat(chunks.map((ch) => Buffer.from(ch)));
+        const boundedReq = new Request(c.req.raw.url, {
+          method: 'POST',
+          headers: { 'Content-Type': ct },
+          body: new Uint8Array(boundedBuf),
+        });
+        form = await boundedReq.formData();
+      } else {
+        form = await c.req.formData();
+      }
       const file = form.get('file');
       if (!file || !(file instanceof File)) {
         return c.json({ success: false, error: 'Missing "file" in multipart form upload' }, 400);
       }
-      if (file.size > 25 * 1024 * 1024) {
+      if (file.size > MAX_MULTIPART_FILE_BYTES) {
         return c.json({ success: false, error: 'File exceeds 25 MB limit' }, 413);
       }
       const arrBuf = await file.arrayBuffer();
@@ -535,7 +625,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       effort: (body.effort as 'low' | 'medium' | 'high' | undefined) ?? 'medium',
       categories: Array.isArray(body.categories) ? (body.categories as SearchCategory[]) : undefined,
       allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
-      prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
+      prohibitedDomains: Array.isArray(body.prohibitedDomains)
+        ? body.prohibitedDomains.map(String)
+        : undefined,
     };
     if (body.wait === true) {
       const job = await engine.runAgent(opts);
@@ -573,7 +665,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (typeof body.query !== 'string' || !body.query.trim()) {
       return c.json({ success: false, error: 'Provide "query"' }, 400);
     }
-    return c.json(await engine.researchSearchPapers(body.query, typeof body.limit === 'number' ? body.limit : 10));
+    return c.json(
+      await engine.researchSearchPapers(body.query, typeof body.limit === 'number' ? body.limit : 10)
+    );
   });
 
   app.post('/api/v1/sources/paper', async (c) => {
@@ -599,7 +693,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (typeof body.identifier !== 'string' || !body.identifier.trim()) {
       return c.json({ success: false, error: 'Provide "identifier"' }, 400);
     }
-    const res = await engine.researchRelatedPapers(body.identifier, typeof body.limit === 'number' ? body.limit : 8);
+    const res = await engine.researchRelatedPapers(
+      body.identifier,
+      typeof body.limit === 'number' ? body.limit : 8
+    );
     return c.json(res, res.success ? 200 : 404);
   });
 
@@ -726,12 +823,34 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     const type = c.req.query('type') as 'crawl' | 'batch' | 'agent' | undefined;
     const jobs = engine.listJobs(type, 50).map((j) => {
       if (j.type === 'crawl') {
-        return { id: j.id, type: j.type, url: j.url, status: j.status, completed: j.completed, total: j.total, createdAt: j.createdAt };
+        return {
+          id: j.id,
+          type: j.type,
+          url: j.url,
+          status: j.status,
+          completed: j.completed,
+          total: j.total,
+          createdAt: j.createdAt,
+        };
       }
       if (j.type === 'batch') {
-        return { id: j.id, type: j.type, status: j.status, completed: j.completed, total: j.total, createdAt: j.createdAt };
+        return {
+          id: j.id,
+          type: j.type,
+          status: j.status,
+          completed: j.completed,
+          total: j.total,
+          createdAt: j.createdAt,
+        };
       }
-      return { id: j.id, type: j.type, prompt: j.prompt, status: j.status, steps: j.steps.length, createdAt: j.createdAt };
+      return {
+        id: j.id,
+        type: j.type,
+        prompt: j.prompt,
+        status: j.status,
+        steps: j.steps.length,
+        createdAt: j.createdAt,
+      };
     });
     return c.json({ success: true, jobs });
   });
@@ -756,8 +875,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   };
 
   app.all('/mcp', async (c) => {
-    await handleStreamableMcp(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
-    return RESPONSE_ALREADY_SENT;
+    await handleStreamableMcp(
+      c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }
+    );
+    return alreadySentResponse();
   });
 
   app.get('/sse', async (c) => {
@@ -768,7 +889,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     env.outgoing.on('close', () => sseTransports.delete(sid));
     const server = createBrowserUsableMcpServer(engine, { profile: mcpProfile });
     await server.connect(sse);
-    return RESPONSE_ALREADY_SENT;
+    return alreadySentResponse();
   });
 
   app.post('/messages', async (c) => {
@@ -777,7 +898,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     if (!sse) return c.json({ error: 'SSE session not found' }, 404);
     const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
     await sse.handlePostMessage(env.incoming, env.outgoing);
-    return RESPONSE_ALREADY_SENT;
+    return alreadySentResponse();
   });
 
   // ---------------- STATIC WEB PLAYGROUND ----------------

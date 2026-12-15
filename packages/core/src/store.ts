@@ -237,10 +237,17 @@ export class BrowserUsableStore {
   }
 
   // ---- Scrape Cache ----
-  getCache(key: string, maxAgeMs?: number): { result: ScrapeResult; ageMs: number; etag?: string; lastModified?: string } | null {
+  getCache(
+    key: string,
+    maxAgeMs?: number
+  ): { result: ScrapeResult; ageMs: number; etag?: string; lastModified?: string } | null {
     const now = Date.now();
     if (this.db) {
-      const row = this.db.prepare('SELECT result_json, etag, last_modified, expires_at, created_at FROM scrape_cache WHERE key = ?').get(key);
+      const row = this.db
+        .prepare(
+          'SELECT result_json, etag, last_modified, expires_at, created_at FROM scrape_cache WHERE key = ?'
+        )
+        .get(key);
       if (!row) return null;
       const createdAt = Number(row.created_at);
       const expiresAt = Number(row.expires_at);
@@ -271,18 +278,27 @@ export class BrowserUsableStore {
 
   private cacheWrites = 0;
 
-  setCache(key: string, url: string, result: ScrapeResult, ttlMs: number, etag?: string, lastModified?: string): void {
+  setCache(
+    key: string,
+    url: string,
+    result: ScrapeResult,
+    ttlMs: number,
+    etag?: string,
+    lastModified?: string
+  ): void {
     const now = Date.now();
     const expiresAt = now + ttlMs;
     const resultJson = JSON.stringify(result);
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO scrape_cache (key, url, result_json, etag, last_modified, expires_at, created_at)
+      this.db
+        .prepare(
+          `INSERT INTO scrape_cache (key, url, result_json, etag, last_modified, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET
            url=excluded.url, result_json=excluded.result_json, etag=excluded.etag,
            last_modified=excluded.last_modified, expires_at=excluded.expires_at, created_at=excluded.created_at`
-      ).run(key, url, resultJson, etag ?? null, lastModified ?? null, expiresAt, now);
+        )
+        .run(key, url, resultJson, etag ?? null, lastModified ?? null, expiresAt, now);
       if (++this.cacheWrites % 25 === 0) {
         this.db.prepare('DELETE FROM scrape_cache WHERE expires_at < ?').run(now);
       }
@@ -299,7 +315,9 @@ export class BrowserUsableStore {
 
   getCacheStats(): { entries: number; bytes: number } {
     if (this.db) {
-      const row = this.db.prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(LENGTH(result_json)), 0) as bytes FROM scrape_cache').get();
+      const row = this.db
+        .prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(LENGTH(result_json)), 0) as bytes FROM scrape_cache')
+        .get();
       return { entries: Number(row?.cnt ?? 0), bytes: Number(row?.bytes ?? 0) };
     }
     const vals = Object.values(this.mem.cache);
@@ -322,11 +340,13 @@ export class BrowserUsableStore {
   saveJob(job: CrawlJob | BatchScrapeJob | AgentJob): void {
     const payload = JSON.stringify(job);
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO jobs (id, type, status, payload_json, created_at, updated_at)
+      this.db
+        .prepare(
+          `INSERT INTO jobs (id, type, status, payload_json, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET status=excluded.status, payload_json=excluded.payload_json, updated_at=excluded.updated_at`
-      ).run(job.id, job.type, job.status, payload, job.createdAt, job.updatedAt);
+        )
+        .run(job.id, job.type, job.status, payload, job.createdAt, job.updatedAt);
       return;
     }
     this.mem.jobs[job.id] = {
@@ -340,7 +360,10 @@ export class BrowserUsableStore {
     this.scheduleFlush();
   }
 
-  getJob<T extends CrawlJob | BatchScrapeJob | AgentJob>(id: string, type?: 'crawl' | 'batch' | 'agent'): T | null {
+  getJob<T extends CrawlJob | BatchScrapeJob | AgentJob>(
+    id: string,
+    type?: 'crawl' | 'batch' | 'agent'
+  ): T | null {
     if (this.db) {
       const row = type
         ? this.db.prepare('SELECT payload_json FROM jobs WHERE id = ? AND type = ?').get(id, type)
@@ -356,7 +379,9 @@ export class BrowserUsableStore {
   listJobs(type?: 'crawl' | 'batch' | 'agent', limit = 50): Array<CrawlJob | BatchScrapeJob | AgentJob> {
     if (this.db) {
       const rows = type
-        ? this.db.prepare('SELECT payload_json FROM jobs WHERE type = ? ORDER BY created_at DESC LIMIT ?').all(type, limit)
+        ? this.db
+            .prepare('SELECT payload_json FROM jobs WHERE type = ? ORDER BY created_at DESC LIMIT ?')
+            .all(type, limit)
         : this.db.prepare('SELECT payload_json FROM jobs ORDER BY created_at DESC LIMIT ?').all(limit);
       return rows.map((r) => JSON.parse(String(r.payload_json)));
     }
@@ -371,10 +396,12 @@ export class BrowserUsableStore {
   saveMonitor(monitor: Monitor): void {
     const payload = JSON.stringify(monitor);
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO monitors (id, payload_json, updated_at) VALUES (?, ?, ?)
+      this.db
+        .prepare(
+          `INSERT INTO monitors (id, payload_json, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at`
-      ).run(monitor.id, payload, monitor.updatedAt);
+        )
+        .run(monitor.id, payload, monitor.updatedAt);
       return;
     }
     this.mem.monitors[monitor.id] = monitor;
@@ -415,15 +442,17 @@ export class BrowserUsableStore {
   saveMonitorCheck(check: MonitorCheck): void {
     const payload = JSON.stringify(check);
     if (this.db) {
-      this.db.prepare(
-        'INSERT INTO monitor_checks (id, monitor_id, payload_json, checked_at) VALUES (?, ?, ?, ?)'
-      ).run(check.id, check.monitorId, payload, check.checkedAt);
+      this.db
+        .prepare('INSERT INTO monitor_checks (id, monitor_id, payload_json, checked_at) VALUES (?, ?, ?, ?)')
+        .run(check.id, check.monitorId, payload, check.checkedAt);
       // Keep only the latest 200 checks per monitor to bound SQLite growth
-      this.db.prepare(
-        `DELETE FROM monitor_checks WHERE monitor_id = ? AND id NOT IN (
+      this.db
+        .prepare(
+          `DELETE FROM monitor_checks WHERE monitor_id = ? AND id NOT IN (
            SELECT id FROM monitor_checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT 200
          )`
-      ).run(check.monitorId, check.monitorId);
+        )
+        .run(check.monitorId, check.monitorId);
       return;
     }
     if (!this.mem.monitorChecks[check.monitorId]) this.mem.monitorChecks[check.monitorId] = [];
@@ -436,9 +465,11 @@ export class BrowserUsableStore {
 
   listMonitorChecks(monitorId: string, limit = 50): MonitorCheck[] {
     if (this.db) {
-      const rows = this.db.prepare(
-        'SELECT payload_json FROM monitor_checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT ?'
-      ).all(monitorId, limit);
+      const rows = this.db
+        .prepare(
+          'SELECT payload_json FROM monitor_checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT ?'
+        )
+        .all(monitorId, limit);
       return rows.map((r) => JSON.parse(String(r.payload_json)) as MonitorCheck);
     }
     return (this.mem.monitorChecks[monitorId] ?? []).slice(0, limit);
@@ -446,9 +477,9 @@ export class BrowserUsableStore {
 
   getMonitorCheck(monitorId: string, checkId: string): MonitorCheck | null {
     if (this.db) {
-      const row = this.db.prepare(
-        'SELECT payload_json FROM monitor_checks WHERE monitor_id = ? AND id = ?'
-      ).get(monitorId, checkId);
+      const row = this.db
+        .prepare('SELECT payload_json FROM monitor_checks WHERE monitor_id = ? AND id = ?')
+        .get(monitorId, checkId);
       return row ? (JSON.parse(String(row.payload_json)) as MonitorCheck) : null;
     }
     return (this.mem.monitorChecks[monitorId] ?? []).find((c) => c.id === checkId) ?? null;
@@ -458,10 +489,12 @@ export class BrowserUsableStore {
   saveSession(session: InteractSessionState): void {
     const payload = JSON.stringify(session);
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO interact_sessions (scrape_id, payload_json, updated_at) VALUES (?, ?, ?)
+      this.db
+        .prepare(
+          `INSERT INTO interact_sessions (scrape_id, payload_json, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(scrape_id) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at`
-      ).run(session.sessionId, payload, session.updatedAt);
+        )
+        .run(session.sessionId, payload, session.updatedAt);
       return;
     }
     this.mem.sessions[session.sessionId] = session;
@@ -470,7 +503,9 @@ export class BrowserUsableStore {
 
   getSession(sessionId: string): InteractSessionState | null {
     if (this.db) {
-      const row = this.db.prepare('SELECT payload_json FROM interact_sessions WHERE scrape_id = ?').get(sessionId);
+      const row = this.db
+        .prepare('SELECT payload_json FROM interact_sessions WHERE scrape_id = ?')
+        .get(sessionId);
       return row ? (JSON.parse(String(row.payload_json)) as InteractSessionState) : null;
     }
     return this.mem.sessions[sessionId] ?? null;
@@ -489,10 +524,12 @@ export class BrowserUsableStore {
   saveProfile(profile: BrowserProfile): void {
     const payload = JSON.stringify(profile);
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO browser_profiles (name, payload_json, updated_at) VALUES (?, ?, ?)
+      this.db
+        .prepare(
+          `INSERT INTO browser_profiles (name, payload_json, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(name) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at`
-      ).run(profile.name, payload, profile.updatedAt);
+        )
+        .run(profile.name, payload, profile.updatedAt);
       return;
     }
     this.mem.profiles[profile.name] = profile;
@@ -509,7 +546,9 @@ export class BrowserUsableStore {
 
   listProfiles(): BrowserProfile[] {
     if (this.db) {
-      const rows = this.db.prepare('SELECT payload_json FROM browser_profiles ORDER BY updated_at DESC').all();
+      const rows = this.db
+        .prepare('SELECT payload_json FROM browser_profiles ORDER BY updated_at DESC')
+        .all();
       return rows.map((r) => JSON.parse(String(r.payload_json)) as BrowserProfile);
     }
     return Object.values(this.mem.profiles).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -531,24 +570,26 @@ export class BrowserUsableStore {
   // ---- Usage Telemetry ----
   recordUsage(event: UsageEvent): void {
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO usage_events (
+      this.db
+        .prepare(
+          `INSERT INTO usage_events (
           operation, target, status, duration_ms, raw_bytes, markdown_bytes,
           estimated_raw_tokens, estimated_markdown_tokens, cache_hit, engine, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        event.operation,
-        event.target.slice(0, 500),
-        event.status,
-        Math.round(event.durationMs),
-        event.rawBytes,
-        event.markdownBytes,
-        event.estimatedRawTokens,
-        event.estimatedMarkdownTokens,
-        event.cacheHit ? 1 : 0,
-        event.engine ?? null,
-        event.createdAt
-      );
+        )
+        .run(
+          event.operation,
+          event.target.slice(0, 500),
+          event.status,
+          Math.round(event.durationMs),
+          event.rawBytes,
+          event.markdownBytes,
+          event.estimatedRawTokens,
+          event.estimatedMarkdownTokens,
+          event.cacheHit ? 1 : 0,
+          event.engine ?? null,
+          event.createdAt
+        );
       return;
     }
     this.mem.usage.push({ ...event, id: this.mem.usage.length + 1 });
@@ -562,7 +603,9 @@ export class BrowserUsableStore {
     const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
     let events: UsageEvent[];
     if (this.db) {
-      const rows = this.db.prepare('SELECT * FROM usage_events WHERE created_at >= ? ORDER BY created_at DESC').all(cutoff);
+      const rows = this.db
+        .prepare('SELECT * FROM usage_events WHERE created_at >= ? ORDER BY created_at DESC')
+        .all(cutoff);
       events = rows.map((r) => ({
         id: Number(r.id),
         operation: String(r.operation),
@@ -588,7 +631,10 @@ export class BrowserUsableStore {
     let totalMarkdownBytes = 0;
     let totalRawTokens = 0;
     let totalMarkdownTokens = 0;
-    const byOpAccum = new Map<string, { count: number; totalDur: number; errors: number; tokensSaved: number }>();
+    const byOpAccum = new Map<
+      string,
+      { count: number; totalDur: number; errors: number; tokensSaved: number }
+    >();
     const dailyAccum = new Map<string, { requests: number; cacheHits: number; tokensSaved: number }>();
 
     for (const ev of events) {
@@ -628,7 +674,8 @@ export class BrowserUsableStore {
 
     const totalRequests = events.length;
     const tokensSaved = Math.max(0, totalRawTokens - totalMarkdownTokens);
-    const tokenSavingsPercent = totalRawTokens > 0 ? Math.round((tokensSaved / totalRawTokens) * 1000) / 10 : 0;
+    const tokenSavingsPercent =
+      totalRawTokens > 0 ? Math.round((tokensSaved / totalRawTokens) * 1000) / 10 : 0;
     // Rough comparison: ~$0.001 per credit on hosted scraping APIs
     const estimatedCloudCostSavedUsd = Math.round(successfulRequests * 0.0016 * 1000) / 1000;
 
@@ -658,10 +705,12 @@ export class BrowserUsableStore {
   saveSkill(skill: SavedSkill): void {
     const payload = JSON.stringify(skill);
     if (this.db) {
-      this.db.prepare(
-        `INSERT INTO skills (id, name, payload_json, updated_at) VALUES (?, ?, ?, ?)
+      this.db
+        .prepare(
+          `INSERT INTO skills (id, name, payload_json, updated_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, payload_json=excluded.payload_json, updated_at=excluded.updated_at`
-      ).run(skill.id, skill.name, payload, skill.updatedAt);
+        )
+        .run(skill.id, skill.name, payload, skill.updatedAt);
       return;
     }
     this.mem.skills[skill.id] = skill;
@@ -694,12 +743,9 @@ export class BrowserUsableStore {
     const now = new Date().toISOString();
     const payloadJson = JSON.stringify(payload);
     if (this.db) {
-      this.db.prepare('INSERT INTO feedback (id, kind, payload_json, created_at) VALUES (?, ?, ?, ?)').run(
-        id,
-        kind,
-        payloadJson,
-        now
-      );
+      this.db
+        .prepare('INSERT INTO feedback (id, kind, payload_json, created_at) VALUES (?, ?, ?, ?)')
+        .run(id, kind, payloadJson, now);
       return;
     }
     this.mem.feedback.push({ id, kind, payloadJson, createdAt: now });

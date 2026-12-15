@@ -19,12 +19,18 @@ describe('scoped cookie jar unit tests', () => {
       [],
       [
         'tossed=bad; Domain=other.com',
+        'tld_com=bad; Domain=com',
+        'tld_couk=bad; Domain=co.uk',
+        'psl_priv=bad; Domain=github.io',
         'sub=ok; Domain=.example.com; Path=/docs; Secure',
         'temp=1; Path=/',
       ],
       'https://app.example.com/docs/intro'
     );
     expect(jar1.some((c) => c.name === 'tossed')).toBe(false);
+    expect(jar1.some((c) => c.name === 'tld_com')).toBe(false);
+    expect(jar1.some((c) => c.name === 'tld_couk')).toBe(false);
+    expect(jar1.some((c) => c.name === 'psl_priv')).toBe(false);
     expect(formatCookieHeaderForUrl(jar1, 'https://docs.example.com/docs/v2')).toContain('sub=ok');
     expect(formatCookieHeaderForUrl(jar1, 'https://docs.example.com/docs-evil')).not.toContain('sub=ok');
     expect(formatCookieHeaderForUrl(jar1, 'http://docs.example.com/docs/v2')).not.toContain('sub=ok');
@@ -42,5 +48,12 @@ describe('scoped cookie jar unit tests', () => {
       cookieNames: ['tok'],
       cookieDomains: ['portal.example.org'],
     });
+  });
+
+  it('rejects public-suffix Domain attributes even when host matches suffix', () => {
+    const j1 = mergeSetCookies([], ['bad=1; Domain=com'], 'https://foo.com/');
+    const j2 = mergeSetCookies([], ['bad=2; Domain=co.uk'], 'https://example.co.uk/');
+    expect(j1).toEqual([]);
+    expect(j2).toEqual([]);
   });
 });

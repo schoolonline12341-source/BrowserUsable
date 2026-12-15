@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { buildIndexedState, diffIndexedStates, type IndexedElement, type IndexedPageState } from './ax.js';
-import { mergeSetCookies, normalizeCookieJar } from './cookies.js';
+import { normalizeCookieJar } from './cookies.js';
 import {
   assertUrlAllowedByPolicy,
   redactSecrets,
@@ -33,7 +33,10 @@ interface LiveTab {
   indexedState?: IndexedPageState;
   history: string[];
   historyIndex: number;
+  /** Non-secret pending form inputs (persisted across calls, cleared on navigation/submit). */
   pendingFormValues: Map<string, string>;
+  /** Secret pending form inputs (fill_secret / <secret:...>). Strictly in memory; never persisted or exposed. */
+  pendingSecretValues: Map<string, string>;
 }
 
 interface LiveVirtualSession {
@@ -125,7 +128,9 @@ export class InteractService {
     // Re-check final URL after redirects so redirects cannot escape domain allow/prohibit policy
     assertUrlAllowedByPolicy(res.finalUrl, policy);
 
-    session.state.cookies = mergeSetCookies(session.state.cookies, res.setCookies, res.finalUrl);
+    // Use per-hop cookie jar computed inside SmartFetcher so redirect hops attribute Set-Cookie
+    // strictly to each hop's own origin (never res.finalUrl).
+    session.state.cookies = res.cookies;
     tab.url = res.finalUrl;
     tab.html = res.text;
 
@@ -135,6 +140,9 @@ export class InteractService {
     tab.indexedState = buildIndexedState(res.text, res.finalUrl, { includeContextText: true });
 
     if (opts.pushHistory !== false) {
+      // Clear pending form values and in-memory secrets on any navigation so values cannot leak to the next page
+      tab.pendingFormValues.clear();
+      tab.pendingSecretValues.clear();
       tab.history = tab.history.slice(0, tab.historyIndex + 1);
       tab.history.push(res.finalUrl);
       tab.historyIndex = tab.history.length - 1;
@@ -184,7 +192,9 @@ export class InteractService {
         actions.push({ type: 'submit', index: inputEl.index });
       } else {
         const $ = cheerio.load(tab.html);
-        const input = $('input[type="search"], input[name*="q" i], input[name*="search" i], input[type="text"]').first();
+        const input = $(
+          'input[type="search"], input[name*="q" i], input[name*="search" i], input[type="text"]'
+        ).first();
         const name = input.attr('name');
         const id = input.attr('id');
         if (id || name) {
@@ -195,7 +205,9 @@ export class InteractService {
       return actions;
     }
 
-    const fillMatch = p.match(/(?:fill|type|enter)\s+["']?([^"']+)["']?\s+(?:with|in|into)\s+["']?([^"']+)["']?/i);
+    const fillMatch = p.match(
+      /(?:fill|type|enter)\s+["']?([^"']+)["']?\s+(?:with|in|into)\s+["']?([^"']+)["']?/i
+    );
     if (fillMatch) {
       actions.push({ type: 'fill', selector: fillMatch[1].trim(), text: fillMatch[2].trim() });
       return actions;
@@ -279,9 +291,19 @@ export class InteractService {
       const saved = this.store.getSession(sessionId);
       if (saved) {
         const tabs = new Map<string, LiveTab>();
-        const savedTabs = saved.tabs && saved.tabs.length > 0
-          ? saved.tabs
-          : [{ id: 'tab-1', url: saved.url, title: saved.title, history: saved.history, historyIndex: saved.historyIndex, pendingFormValues: undefined }];
+        const savedTabs =
+          saved.tabs && saved.tabs.length > 0
+            ? saved.tabs
+            : [
+                {
+                  id: 'tab-1',
+                  url: saved.url,
+                  title: saved.title,
+                  history: saved.history,
+                  historyIndex: saved.historyIndex,
+                  pendingFormValues: undefined,
+                },
+              ];
         for (const st of savedTabs) {
           tabs.set(st.id, {
             id: st.id,
@@ -292,10 +314,12 @@ export class InteractService {
             history: [...st.history],
             historyIndex: st.historyIndex,
             pendingFormValues: new Map(Object.entries(st.pendingFormValues ?? {})),
+            pendingSecretValues: new Map(),
           });
         }
         saved.cookies = normalizeCookieJar(saved.cookies, saved.url);
-        const activeTabId = saved.activeTabId && tabs.has(saved.activeTabId) ? saved.activeTabId : savedTabs[0].id;
+        const activeTabId =
+          saved.activeTabId && tabs.has(saved.activeTabId) ? saved.activeTabId : savedTabs[0].id;
         session = {
           state: saved,
           tabs,
@@ -360,6 +384,7 @@ export class InteractService {
         history: [],
         historyIndex: -1,
         pendingFormValues: new Map(),
+        pendingSecretValues: new Map(),
       };
       session = {
         state: {
@@ -384,7 +409,9 @@ export class InteractService {
       };
 
       try {
-        await this.loadUrlIntoTab(session, initialTab, startUrl, this.getPolicy(session, req), { pushHistory: true });
+        await this.loadUrlIntoTab(session, initialTab, startUrl, this.getPolicy(session, req), {
+          pushHistory: true,
+        });
       } catch (err) {
         return {
           success: false,
@@ -447,6 +474,7 @@ export class InteractService {
         history: [],
         historyIndex: -1,
         pendingFormValues: new Map(),
+        pendingSecretValues: new Map(),
       };
       try {
         await this.loadUrlIntoTab(session, newTab, targetUrl, policy, { pushHistory: true });
@@ -493,12 +521,15 @@ export class InteractService {
     const activeTab = session.tabs.get(session.activeTabId)!;
     const prevState = activeTab.indexedState;
     const pendingFormValues = activeTab.pendingFormValues;
+    const pendingSecretValues = activeTab.pendingSecretValues;
     const actionList: ScrapeAction[] = [...(req.actions ?? [])];
 
     if (req.prompt && actionList.length === 0) {
       const derived = this.promptToActions(req.prompt, activeTab);
       if (derived.length === 0) {
-        warnings.push(`Could not map prompt "${req.prompt}" directly to a Virtual DOM action; returning indexed AX state.`);
+        warnings.push(
+          `Could not map prompt "${req.prompt}" directly to a Virtual DOM action; returning indexed AX state.`
+        );
       } else {
         actionList.push(...derived);
       }
@@ -527,7 +558,10 @@ export class InteractService {
           });
         } else if (action.type === 'fill_secret') {
           const el = this.resolveElement(activeTab, action);
-          const fieldName = el?.name || action.selector?.replace(/^[#.]/, '') || (action.index ? `index-${action.index}` : '');
+          const fieldName =
+            el?.name ||
+            action.selector?.replace(/^[#.]/, '') ||
+            (action.index ? `index-${action.index}` : '');
           const secretKey = action.secretKey ?? action.text ?? action.value ?? '';
           if (!fieldName || !secretKey) {
             warnings.push('fill_secret requires a target ("index" or "selector") and "secretKey".');
@@ -535,10 +569,14 @@ export class InteractService {
           }
           const secretVal = resolveScopedSecret(vault, secretKey, activeTab.url);
           if (secretVal === null) {
-            warnings.push(`Blocked secret "${secretKey}": missing or not authorized for domain "${activeTab.url}".`);
+            warnings.push(
+              `Blocked secret "${secretKey}": missing or not authorized for domain "${activeTab.url}".`
+            );
             continue;
           }
-          pendingFormValues.set(fieldName, secretVal);
+          // Store secret values strictly in memory — never persist or expose via API
+          pendingFormValues.delete(fieldName);
+          pendingSecretValues.set(fieldName, secretVal);
           const summary = `Filled "${fieldName}" with <secret:${secretKey}> (domain-verified)`;
           actionsExecuted.push(`fill_secret(${fieldName}, <secret:${secretKey}>)`);
           outputLines.push(summary);
@@ -557,7 +595,9 @@ export class InteractService {
             fieldName = $(action.selector).first().attr('name') || action.selector.replace(/^[#.]/, '');
           }
           if (!fieldName) {
-            warnings.push(`Could not resolve input field for fill action (${action.index ?? action.selector ?? 'missing target'}).`);
+            warnings.push(
+              `Could not resolve input field for fill action (${action.index ?? action.selector ?? 'missing target'}).`
+            );
             continue;
           }
           const rawVal = action.text ?? action.value ?? '';
@@ -566,7 +606,13 @@ export class InteractService {
             warnings.push(interp.error);
             continue;
           }
-          pendingFormValues.set(fieldName, interp.resolved);
+          if (rawVal.includes('<secret:')) {
+            pendingFormValues.delete(fieldName);
+            pendingSecretValues.set(fieldName, interp.resolved);
+          } else {
+            pendingSecretValues.delete(fieldName);
+            pendingFormValues.set(fieldName, interp.resolved);
+          }
           const display = redactSecrets(interp.redactedDisplay, vault);
           const targetLabel = action.index !== undefined ? `[${action.index}] ${fieldName}` : fieldName;
           const summary = `Filled "${targetLabel}" with "${display}"`;
@@ -583,12 +629,15 @@ export class InteractService {
           const elMeta = this.resolveElement(activeTab, action);
           const sel = elMeta?.selector ?? action.selector;
           if (!sel) {
-            warnings.push(`Target element not found for click (${action.index !== undefined ? `[${action.index}]` : 'missing selector'}).`);
+            warnings.push(
+              `Target element not found for click (${action.index !== undefined ? `[${action.index}]` : 'missing selector'}).`
+            );
             continue;
           }
           const $ = cheerio.load(activeTab.html);
           const el = $(sel).first();
-          const href = elMeta?.href ?? (el.length > 0 ? resolveAbsUrl(el.attr('href'), activeTab.url) : undefined);
+          const href =
+            elMeta?.href ?? (el.length > 0 ? resolveAbsUrl(el.attr('href'), activeTab.url) : undefined);
           if (href) {
             await this.loadUrlIntoTab(session, activeTab, href, policy, { pushHistory: true });
             const label = action.index !== undefined ? `[${action.index}]` : sel;
@@ -607,7 +656,15 @@ export class InteractService {
           const parentForm =
             elMeta?.formIndex !== undefined ? $('form').eq(elMeta.formIndex) : el.closest('form');
           if (parentForm.length > 0) {
-            await this.submitForm(session, activeTab, $, parentForm, pendingFormValues, policy);
+            await this.submitForm(
+              session,
+              activeTab,
+              $,
+              parentForm,
+              pendingFormValues,
+              pendingSecretValues,
+              policy
+            );
             const label = action.index !== undefined ? `[${action.index}]` : sel;
             const summary = `Submitted form via ${label} -> ${activeTab.url}`;
             actionsExecuted.push(`click-submit(${label}) -> ${activeTab.url}`);
@@ -639,15 +696,15 @@ export class InteractService {
             elMeta?.formIndex !== undefined
               ? $('form').eq(elMeta.formIndex)
               : action.selector
-              ? $(action.selector).first().is('form')
-                ? $(action.selector).first()
-                : $(action.selector).first().closest('form')
-              : $('form').first();
+                ? $(action.selector).first().is('form')
+                  ? $(action.selector).first()
+                  : $(action.selector).first().closest('form')
+                : $('form').first();
           if (form.length === 0) {
             warnings.push('No form found to submit.');
             continue;
           }
-          await this.submitForm(session, activeTab, $, form, pendingFormValues, policy);
+          await this.submitForm(session, activeTab, $, form, pendingFormValues, pendingSecretValues, policy);
           const summary = `Submitted form -> ${activeTab.url}`;
           actionsExecuted.push(`submit -> ${activeTab.url}`);
           outputLines.push(summary);
@@ -673,9 +730,12 @@ export class InteractService {
 
     this.persistSession(session);
 
-    const nextState = activeTab.indexedState ?? buildIndexedState(activeTab.html, activeTab.url, { includeContextText: true });
+    const nextState =
+      activeTab.indexedState ??
+      buildIndexedState(activeTab.html, activeTab.url, { includeContextText: true });
     activeTab.indexedState = nextState;
-    const stateDiff = actionList.length > 0 || req.tabAction ? diffIndexedStates(prevState, nextState) : undefined;
+    const stateDiff =
+      actionList.length > 0 || req.tabAction ? diffIndexedStates(prevState, nextState) : undefined;
 
     if (outputLines.length === 0) {
       outputLines = [
@@ -701,8 +761,7 @@ export class InteractService {
     const safeOutput = redactSecrets(outputLines.join('\n'), vault);
     const safeMarkdown =
       stateFormat === 'ax' ? undefined : redactSecrets(activeTab.lastMarkdown.slice(0, 12_000), vault);
-    const safeAxState =
-      stateFormat === 'markdown' ? undefined : redactSecrets(nextState.text, vault);
+    const safeAxState = stateFormat === 'markdown' ? undefined : redactSecrets(nextState.text, vault);
     const safeWarnings = warnings.length > 0 ? warnings.map((w) => redactSecrets(w, vault)) : undefined;
 
     return {
@@ -719,7 +778,10 @@ export class InteractService {
             ...stateDiff,
             summary: redactSecrets(stateDiff.summary, vault),
             addedElements: stateDiff.addedElements.map((e) => ({ ...e, text: redactSecrets(e.text, vault) })),
-            removedElements: stateDiff.removedElements.map((e) => ({ ...e, text: redactSecrets(e.text, vault) })),
+            removedElements: stateDiff.removedElements.map((e) => ({
+              ...e,
+              text: redactSecrets(e.text, vault),
+            })),
           }
         : undefined,
       tabs: this.getTabSummaries(session),
@@ -750,6 +812,7 @@ export class InteractService {
     $: cheerio.CheerioAPI,
     form: ReturnType<cheerio.CheerioAPI>,
     overrides: Map<string, string>,
+    secretOverrides: Map<string, string>,
     policy: DomainPolicy
   ): Promise<void> {
     const actionRaw = form.attr('action') || tab.url;
@@ -758,6 +821,8 @@ export class InteractService {
 
     const method = (form.attr('method') || 'GET').toUpperCase();
     const params = new URLSearchParams();
+    const merged = new Map<string, string>(overrides);
+    for (const [k, v] of secretOverrides.entries()) merged.set(k, v);
 
     form.find('input, select, textarea').each((_, el) => {
       const node = $(el);
@@ -765,10 +830,11 @@ export class InteractService {
       if (!name) return;
       const tag = (el.type === 'tag' ? el.tagName : '').toLowerCase();
       const type = (node.attr('type') || '').toLowerCase();
-      if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') return;
+      if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file')
+        return;
 
-      if (overrides.has(name)) {
-        params.append(name, overrides.get(name)!);
+      if (merged.has(name)) {
+        params.append(name, merged.get(name)!);
         return;
       }
 
@@ -795,14 +861,19 @@ export class InteractService {
 
       params.append(name, node.attr('value') ?? '');
     });
-    for (const [k, v] of overrides.entries()) {
+    for (const [k, v] of merged.entries()) {
       if (!params.has(k)) params.append(k, v);
     }
-    // Clear pending form values after submission so stale secrets do not linger across navigations
+    // Clear both non-secret drafts and in-memory secrets after submission
     overrides.clear();
+    secretOverrides.clear();
 
     if (method === 'POST') {
-      await this.loadUrlIntoTab(session, tab, actionUrl, policy, { method: 'POST', body: params, pushHistory: true });
+      await this.loadUrlIntoTab(session, tab, actionUrl, policy, {
+        method: 'POST',
+        body: params,
+        pushHistory: true,
+      });
     } else {
       const u = new URL(actionUrl);
       params.forEach((v, k) => u.searchParams.set(k, v));

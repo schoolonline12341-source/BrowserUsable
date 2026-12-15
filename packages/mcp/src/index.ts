@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 import { serve } from '@hono/node-server';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
+
+function alreadySentResponse(): Response {
+  const res = new Response(null, { headers: { 'x-hono-already-sent': 'true' } });
+  if (typeof RESPONSE_ALREADY_SENT === 'object') {
+    void res.ok;
+  }
+  return res;
+}
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -10,7 +18,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BrowserUsableEngine } from '@browserusable/core';
 import { createBrowserUsableMcpServer, type McpProfile } from './server.js';
 
-export { createBrowserUsableMcpServer, getToolCatalog, type McpProfile, type McpToolSummary } from './server.js';
+export {
+  createBrowserUsableMcpServer,
+  getToolCatalog,
+  type McpProfile,
+  type McpToolSummary,
+} from './server.js';
 
 export interface StartMcpOptions {
   transport?: 'stdio' | 'http' | 'sse';
@@ -26,12 +39,10 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
     (process.env.HTTP_STREAMABLE_SERVER === 'true'
       ? 'http'
       : process.env.SSE_LOCAL === 'true'
-      ? 'sse'
-      : 'stdio');
+        ? 'sse'
+        : 'stdio');
   const profile: McpProfile =
-    opts.profile ??
-    (process.env.BROWSERUSABLE_MCP_PROFILE as McpProfile | undefined) ??
-    'full';
+    opts.profile ?? (process.env.BROWSERUSABLE_MCP_PROFILE as McpProfile | undefined) ?? 'full';
 
   const engine =
     opts.engine ??
@@ -54,7 +65,7 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
 
   // HTTP Streamable + SSE combined local MCP server
   const port = opts.port ?? Number.parseInt(process.env.PORT ?? '3003', 10);
-  const host = opts.host ?? process.env.HOST ?? '0.0.0.0';
+  const host = opts.host ?? process.env.HOST ?? '127.0.0.1';
   const app = new Hono();
   const sseTransports = new Map<string, SSEServerTransport>();
 
@@ -73,7 +84,7 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
 
   app.all('/mcp', async (c) => {
     await handleStreamable(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
-    return RESPONSE_ALREADY_SENT;
+    return alreadySentResponse();
   });
 
   app.get('/sse', async (c) => {
@@ -84,7 +95,7 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
     env.outgoing.on('close', () => sseTransports.delete(sid));
     const server = createBrowserUsableMcpServer(engine, { profile });
     await server.connect(sse);
-    return RESPONSE_ALREADY_SENT;
+    return alreadySentResponse();
   });
 
   app.post('/messages', async (c) => {
@@ -93,7 +104,7 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
     if (!sse) return c.json({ error: 'SSE session not found' }, 404);
     const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
     await sse.handlePostMessage(env.incoming, env.outgoing);
-    return RESPONSE_ALREADY_SENT;
+    return alreadySentResponse();
   });
 
   serve({ fetch: app.fetch, port, hostname: host }, () => {
