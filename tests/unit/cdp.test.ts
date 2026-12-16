@@ -280,4 +280,80 @@ describe('Remote CDP upgrade (Node 20/22, redaction, tunnels, interception, warn
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('returns null and reports error when Chromium lands on chrome-error://chromewebdata/ or empty HTML', async () => {
+    const mod = await import('ws');
+    const { WebSocketServer } = mod;
+    const errWss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/devtools/browser' });
+    await new Promise<void>((r) => errWss.once('listening', r));
+    const errUrl = `ws://127.0.0.1:${(errWss.address() as { port: number }).port}/devtools/browser`;
+    let returnEmpty = false;
+
+    errWss.on('connection', (sock) => {
+      let currentUrl = 'about:blank';
+      sock.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as {
+          id: number;
+          method: string;
+          params?: { expression?: string };
+        };
+        let result: Record<string, unknown> = {};
+        if (msg.method === 'Target.createTarget') result = { targetId: 'T-ERR' };
+        else if (msg.method === 'Target.attachToTarget') result = { sessionId: 'SID-ERR' };
+        else if (msg.method === 'Page.navigate') {
+          currentUrl = returnEmpty ? 'https://example.com/' : 'chrome-error://chromewebdata/';
+        } else if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params?.expression ?? '');
+          if (expr === 'location.href') result = { result: { value: currentUrl } };
+          else if (expr.includes('ready: document.readyState')) {
+            result = { result: { value: { href: currentUrl, ready: 'complete' } } };
+          } else if (expr.includes('outerHTML')) {
+            result = returnEmpty
+              ? { result: { value: { html: '   ', url: currentUrl, title: '' } } }
+              : {
+                  result: {
+                    value: {
+                      html: '<html><body>Error</body></html>',
+                      url: currentUrl,
+                      title: 'Error',
+                    },
+                  },
+                };
+          }
+        }
+        sock.send(JSON.stringify({ id: msg.id, result }));
+      });
+    });
+
+    try {
+      let errMsg = '';
+      const blocked = await renderWithRawCdp({
+        url: 'http://127.0.0.1:1/',
+        cdpUrl: errUrl,
+        allowPrivateNetwork: true,
+        waitFor: 0,
+        onError: (reason) => {
+          errMsg = reason;
+        },
+      });
+      expect(blocked).toBeNull();
+      expect(errMsg).toMatch(/chrome-error:\/\//i);
+
+      returnEmpty = true;
+      let emptyMsg = '';
+      const empty = await renderWithRawCdp({
+        url: 'https://example.com/',
+        cdpUrl: errUrl,
+        allowPrivateNetwork: true,
+        waitFor: 0,
+        onError: (reason) => {
+          emptyMsg = reason;
+        },
+      });
+      expect(empty).toBeNull();
+      expect(emptyMsg).toMatch(/empty HTML/i);
+    } finally {
+      await new Promise<void>((r) => errWss.close(() => r()));
+    }
+  });
 });

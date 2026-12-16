@@ -907,4 +907,85 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('passes includeScreenshot and timeout through POST /api/v1/session and fails on chrome-error:// navigation', async () => {
+    const ssWss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/devtools/browser' });
+    await new Promise<void>((r) => ssWss.once('listening', r));
+    const ssUrl = `ws://127.0.0.1:${(ssWss.address() as { port: number }).port}/devtools/browser`;
+    let currentHref = 'https://ok.example.com/';
+
+    ssWss.on('connection', (sock) => {
+      sock.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as RecordedCmd;
+        let result: Record<string, unknown> = {};
+        if (msg.method === 'Target.createTarget') result = { targetId: 'T-SS' };
+        else if (msg.method === 'Target.attachToTarget') result = { sessionId: 'SID-SS' };
+        else if (msg.method === 'Page.navigate') {
+          currentHref = String(msg.params?.url ?? '').includes('err')
+            ? 'chrome-error://chromewebdata/'
+            : String(msg.params?.url ?? currentHref);
+        } else if (msg.method === 'Page.captureScreenshot') {
+          result = { data: 'iVBORw0KGgo=' };
+        } else if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params?.expression ?? '');
+          if (expr === 'location.href') result = { result: { value: currentHref } };
+          else if (expr.includes('ready: document.readyState')) {
+            result = { result: { value: { href: currentHref, ready: 'complete' } } };
+          } else if (expr.includes('const MAX = 150;')) {
+            result = {
+              result: {
+                value: {
+                  url: currentHref,
+                  title: 'OK',
+                  headings: [],
+                  contextText: 'OK',
+                  elements: [],
+                  forms: [],
+                  truncated: false,
+                },
+              },
+            };
+          }
+        }
+        sock.send(JSON.stringify({ id: msg.id, result }));
+      });
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-ss-'));
+    const engine = await BrowserUsableEngine.create({
+      dataDir: dir,
+      cdpUrl: ssUrl,
+      allowPrivateNetwork: true,
+      enableScheduler: false,
+    });
+    const app = createApiApp({ engine });
+    try {
+      const okRes = await app.request('/api/v1/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          backend: 'cdp',
+          url: 'https://ok.example.com/',
+          includeScreenshot: true,
+          timeout: 5000,
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      const okJson = (await okRes.json()) as { sessionId: string; screenshot?: string };
+      expect(okJson.screenshot).toBe('data:image/png;base64,iVBORw0KGgo=');
+
+      const errRes = await app.request(`/api/v1/session/${okJson.sessionId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://err.example.com/' }),
+      });
+      expect(errRes.status).toBe(400);
+      const errJson = (await errRes.json()) as { error: string };
+      expect(errJson.error).toMatch(/chrome-error:\/\//i);
+    } finally {
+      await engine.closeAsync();
+      await new Promise<void>((r) => ssWss.close(() => r()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

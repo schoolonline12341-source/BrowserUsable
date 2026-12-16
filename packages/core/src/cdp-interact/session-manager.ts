@@ -401,6 +401,9 @@ export class CdpInteractManager {
     const liveHref = await session.client
       .evaluate<string>('location.href', tab.sendTarget)
       .catch(() => targetUrl);
+    if (liveHref && (/^chrome-error:\/\//i.test(liveHref) || /^about:neterror/i.test(liveHref))) {
+      throw new Error(`Navigation failed or was blocked (${liveHref})`);
+    }
     if (liveHref && /^https?:/i.test(liveHref)) {
       assertUrlAllowedByPolicy(liveHref, session.policy);
       await assertSafeUrl(liveHref, { allowPrivateNetwork: this.config.allowPrivateNetwork });

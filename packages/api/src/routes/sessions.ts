@@ -15,6 +15,8 @@ export function registerSessionRoutes(app: Hono, engine: BrowserUsableEngine): v
     prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
     code: typeof body.code === 'string' ? body.code : undefined,
     actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
+    timeout: typeof body.timeout === 'number' && Number.isFinite(body.timeout) ? body.timeout : undefined,
+    includeScreenshot: body.includeScreenshot === true,
     profile: typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : undefined,
     allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
     prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,

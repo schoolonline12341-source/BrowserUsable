@@ -726,6 +726,14 @@ export async function renderWithRawCdp(options: {
     await client.enableSsrfGuard(options.allowPrivateNetwork, options.domainPolicy, mode);
     await client.navigate(options.url, options.waitFor ?? 400);
     const { html, url } = await client.getContent();
+    if (!html || !html.trim() || /^chrome-error:\/\//i.test(url) || /^about:neterror/i.test(url)) {
+      const reason =
+        url && /^chrome-error:\/\//i.test(url)
+          ? `Navigation failed or blocked (${url})`
+          : 'CDP returned empty HTML content';
+      options.onError?.(reason);
+      return null;
+    }
     const screenshotBase64 = options.wantScreenshot ? await client.screenshotPngBase64() : undefined;
     return { html, url: url || options.url, statusCode: 200, screenshotBase64 };
   } catch (err) {
