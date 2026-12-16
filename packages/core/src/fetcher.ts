@@ -118,7 +118,7 @@ export async function resolvePinnedAddress(
   return { address: addrs[0].address, family: addrs[0].family === 6 ? 6 : 4 };
 }
 
-async function pinnedNodeFetch(
+export async function pinnedNodeFetch(
   urlStr: string,
   init: {
     method: string;
@@ -126,6 +126,7 @@ async function pinnedNodeFetch(
     body?: string | URLSearchParams | Buffer;
     timeoutMs: number;
     maxBytes: number;
+    allowPrivateNetwork?: boolean;
   }
 ): Promise<{
   status: number;
@@ -134,7 +135,9 @@ async function pinnedNodeFetch(
   body: Buffer;
 }> {
   const u = new URL(urlStr);
-  const pinned = await resolvePinnedAddress(u.hostname);
+  const pinned = await resolvePinnedAddress(u.hostname, {
+    allowPrivateNetwork: init.allowPrivateNetwork,
+  });
   const isHttps = u.protocol === 'https:';
   const lib = isHttps ? https : http;
   const reqHeaders: Record<string, string> = {

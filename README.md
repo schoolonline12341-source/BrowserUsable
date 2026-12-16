@@ -158,10 +158,12 @@ print(results)
 | `BROWSERUSABLE_ALLOW_INSECURE_CDP` | Set `true` only on trusted private networks to allow non-loopback `ws://` / `http://` CDP URLs (default `false`) |
 | `BROWSERUSABLE_CDP_CLOSE_REMOTE` | Set `true` to send `Browser.close` on disconnect (default `false`: detach cleanly without killing external sessions) |
 | `BROWSERUSABLE_CDP_STOP_URL` | Optional teardown webhook (`POST`, supports `{sessionId}`) to release billed cloud browser sessions on `deleteSession()` |
+| `BROWSERUSABLE_CDP_STOP_HEADERS` | Optional headers (JSON or `K: V,...`) for `BROWSERUSABLE_CDP_STOP_URL` (otherwise `cdpHeaders` are only sent when origin/TLS family matches) |
 | `BROWSERUSABLE_CHROME_PATH` | Explicit path to local Chrome/Chromium executable |
 | `BROWSERUSABLE_DATA_DIR` | Custom SQLite/JSON storage directory (default `.browserusable`) |
 | `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*`, `/mcp`, `/sse`, `/messages` (recommended when binding beyond loopback) |
-| `BROWSERUSABLE_RATE_LIMIT_PER_MINUTE` | Optional per-API-key/IP sliding-window rate limit on `/api/v1/*` and `/mcp` (`0` = disabled) |
+| `BROWSERUSABLE_RATE_LIMIT_PER_MINUTE` | Optional shared per-API-key/IP sliding-window rate limit across `/api/v1/*` and `/mcp` (`0` = disabled) |
+| `BROWSERUSABLE_TRUST_PROXY` | Set `true` only behind a trusted reverse proxy to read `X-Forwarded-For` for rate limiting (default `false`: socket IP) |
 | `BROWSERUSABLE_CORS_ORIGINS` | Comma-separated allowlist for cross-origin browser access on REST and MCP endpoints (empty by default: same-origin only) |
 | `BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true` | Allow scraping localhost / private IPs (disabled by default for SSRF safety) |
 | `OLLAMA_URL` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional LLM upgrade for schema extraction & agent synthesis |

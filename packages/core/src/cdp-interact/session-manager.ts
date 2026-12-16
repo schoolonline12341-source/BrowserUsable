@@ -7,6 +7,7 @@ import { RawCdpClient } from '../cdp.js';
 import { assertUrlAllowedByPolicy, type DomainPolicy, type SecretVault } from '../domains.js';
 import { assertSafeUrl, normalizeUrl } from '../security.js';
 import type { BrowserUsableStore } from '../store.js';
+import { deliverSafeWebhook } from '../webhook.js';
 import type {
   BrowserUsableConfig,
   CdpCookieParam,
@@ -30,6 +31,33 @@ import {
   type CdpSessionSummary,
   type CdpTabState,
 } from './types.js';
+
+const MAX_DOWNLOAD_RECORDS = 100;
+
+export function isLocalCdpEndpoint(cdpUrl: string | undefined): boolean {
+  if (!cdpUrl) return false;
+  try {
+    const host = new URL(cdpUrl).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return host === '127.0.0.1' || host === '::1' || host === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+export function isSameOriginForCdp(stopUrl: string, cdpUrl: string | undefined): boolean {
+  if (!cdpUrl) return false;
+  try {
+    const stop = new URL(stopUrl);
+    const cdp = new URL(cdpUrl);
+    // Match exact scheme family (wss -> https, ws -> http) to prevent TLS downgrade leaks
+    const expectedStopProtocol =
+      cdp.protocol === 'wss:' ? 'https:' : cdp.protocol === 'ws:' ? 'http:' : cdp.protocol;
+    if (stop.protocol !== expectedStopProtocol) return false;
+    return stop.host.toLowerCase() === cdp.host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 export class CdpInteractManager {
   private sessions = new Map<string, CdpLiveSession>();
@@ -416,14 +444,34 @@ export class CdpInteractManager {
   };
 
   private async setupDownloadTracking(session: CdpLiveSession): Promise<void> {
+    const recordDownload = (
+      guid: string,
+      entry: {
+        guid: string;
+        suggestedFilename?: string;
+        sizeBytes?: number;
+        state: 'inProgress' | 'completed' | 'canceled';
+      }
+    ) => {
+      if (!session.downloads.has(guid) && session.downloads.size >= MAX_DOWNLOAD_RECORDS) {
+        const oldest = session.downloads.keys().next().value;
+        if (oldest !== undefined) session.downloads.delete(oldest);
+      }
+      session.downloads.set(guid, entry);
+    };
+
     try {
-      const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdp-dl-'));
-      session.downloadDir = downloadDir;
+      const localCdp = isLocalCdpEndpoint(this.config.cdpUrl);
+      let downloadDir: string | undefined;
+      if (localCdp) {
+        downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdp-dl-'));
+        session.downloadDir = downloadDir;
+      }
       session.rootUnsubscribers.push(
         session.client.on('Browser.downloadWillBegin', (params) => {
           const guid = typeof params.guid === 'string' ? params.guid : '';
           if (!guid) return;
-          session.downloads.set(guid, {
+          recordDownload(guid, {
             guid,
             suggestedFilename:
               typeof params.suggestedFilename === 'string'
@@ -438,7 +486,7 @@ export class CdpInteractManager {
           const prev = session.downloads.get(guid) ?? { guid, state: 'inProgress' as const };
           const stateRaw = String(params.state ?? '');
           const state = stateRaw === 'completed' || stateRaw === 'canceled' ? stateRaw : 'inProgress';
-          session.downloads.set(guid, {
+          recordDownload(guid, {
             ...prev,
             sizeBytes: typeof params.receivedBytes === 'number' ? params.receivedBytes : prev.sizeBytes,
             state,
@@ -448,7 +496,9 @@ export class CdpInteractManager {
       await session.client
         .send(
           'Browser.setDownloadBehavior',
-          { behavior: 'allow', downloadPath: downloadDir, eventsEnabled: true },
+          localCdp && downloadDir
+            ? { behavior: 'allow', downloadPath: downloadDir, eventsEnabled: true }
+            : { behavior: 'default', eventsEnabled: true },
           3_000,
           false
         )
@@ -462,20 +512,23 @@ export class CdpInteractManager {
     const rawTemplate = this.config.cdpStopUrl?.trim();
     if (!rawTemplate) return;
     const stopUrl = rawTemplate.replace(/\{sessionId\}/g, encodeURIComponent(sessionId));
-    try {
-      await assertSafeUrl(stopUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
-      await fetch(stopUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(this.config.cdpHeaders ?? {}),
-        },
-        body: JSON.stringify({ sessionId }),
-        signal: AbortSignal.timeout(5_000),
-      });
-    } catch {
-      // Best-effort teardown hook; never mask session cleanup
-    }
+    // Only forward cdpHeaders when stopUrl shares exact host/port/TLS family with cdpUrl,
+    // or use dedicated cdpStopHeaders when explicitly configured.
+    const headers = this.config.cdpStopHeaders
+      ? { ...this.config.cdpStopHeaders }
+      : isSameOriginForCdp(stopUrl, this.config.cdpUrl) && this.config.cdpHeaders
+        ? { ...this.config.cdpHeaders }
+        : undefined;
+    await deliverSafeWebhook(
+      stopUrl,
+      { sessionId },
+      {
+        allowPrivateNetwork: this.config.allowPrivateNetwork,
+        timeoutMs: 5_000,
+        maxRedirects: 3,
+        headers,
+      }
+    );
   }
 
   async interact(req: InteractRequest): Promise<InteractResult> {

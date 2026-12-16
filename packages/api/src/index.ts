@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
@@ -57,10 +59,30 @@ const scrapeSchema = z.object({
   prohibitedDomains: z.array(z.string()).optional(),
 });
 
+const requestMetaStorage = new AsyncLocalStorage<{ remoteAddress?: string }>();
+
+function resolveRateLimitKey(opts: {
+  apiKeyToken: string;
+  remoteAddress?: string;
+  forwardedFor?: string;
+  trustProxy: boolean;
+}): string {
+  if (opts.apiKeyToken) {
+    const hash = crypto.createHash('sha256').update(opts.apiKeyToken).digest('hex').slice(0, 16);
+    return `key:${hash}`;
+  }
+  if (opts.trustProxy && opts.forwardedFor) {
+    const first = opts.forwardedFor.split(',')[0]?.trim();
+    if (first) return `ip:${first}`;
+  }
+  return `ip:${opts.remoteAddress || 'anonymous'}`;
+}
+
 export interface CreateApiAppOptions {
   engine: BrowserUsableEngine;
   webDistDir?: string;
   mcpProfile?: McpProfile;
+  rateLimiter?: SlidingWindowRateLimiter;
 }
 
 export function createApiApp(options: CreateApiAppOptions): Hono {
@@ -140,7 +162,8 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   });
 
   // Optional Bearer / x-api-key auth + sliding-window rate limiter (DISABLED by default — zero-config local use!)
-  const apiRateLimiter = new SlidingWindowRateLimiter(engine.config.rateLimitPerMinute ?? 0);
+  const apiRateLimiter =
+    options.rateLimiter ?? new SlidingWindowRateLimiter(engine.config.rateLimitPerMinute ?? 0);
   app.use('/api/v1/*', async (c, next) => {
     const requiredKey = engine.config.apiKey;
     const isPublic = c.req.path === '/api/v1/health' || c.req.path === '/api/v1/openapi.json';
@@ -151,8 +174,14 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       return c.json({ success: false, error: 'Unauthorized: invalid or missing API key' }, 401);
     }
     if (!isPublic && (engine.config.rateLimitPerMinute ?? 0) > 0) {
-      const rateKey =
-        bearer || apiKeyHeader || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'anonymous';
+      const incoming = (c.env as { incoming?: http.IncomingMessage } | undefined)?.incoming;
+      const remoteAddress = requestMetaStorage.getStore()?.remoteAddress ?? incoming?.socket?.remoteAddress;
+      const rateKey = resolveRateLimitKey({
+        apiKeyToken: bearer || apiKeyHeader,
+        remoteAddress,
+        forwardedFor: c.req.header('x-forwarded-for'),
+        trustProxy: Boolean(engine.config.trustProxy),
+      });
       const decision = apiRateLimiter.check(rateKey);
       if (!decision.allowed) {
         c.header('Retry-After', String(decision.retryAfterSec));
@@ -876,11 +905,16 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
       `[browserusable:security] WARNING: binding to non-loopback host "${host}" without BROWSERUSABLE_API_KEY set. Set BROWSERUSABLE_API_KEY (and optionally BROWSERUSABLE_RATE_LIMIT_PER_MINUTE) before exposing this server to a network.`
     );
   }
-  const app = createApiApp({ engine, webDistDir: options.webDistDir, mcpProfile });
+  const sharedRateLimiter = new SlidingWindowRateLimiter(engine.config.rateLimitPerMinute ?? 0);
+  const app = createApiApp({
+    engine,
+    webDistDir: options.webDistDir,
+    mcpProfile,
+    rateLimiter: sharedRateLimiter,
+  });
   const handleMcp = createMcpNodeHandler(engine, { profile: mcpProfile });
   const honoListener = getRequestListener(app.fetch);
   const allowedOrigins = new Set(engine.config.corsOrigins ?? []);
-  const mcpRateLimiter = new SlidingWindowRateLimiter(engine.config.rateLimitPerMinute ?? 0);
 
   // Dispatch /mcp, /sse, and /messages directly to Node's IncomingMessage/ServerResponse
   // so @hono/node-server never touches already-sent responses (no RESPONSE_ALREADY_SENT workaround).
@@ -900,8 +934,14 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
             return;
           }
           if ((engine.config.rateLimitPerMinute ?? 0) > 0) {
-            const rateKey = bearer || headerKey || req.socket.remoteAddress || 'anonymous';
-            const decision = mcpRateLimiter.check(rateKey);
+            const xff = req.headers['x-forwarded-for'];
+            const rateKey = resolveRateLimitKey({
+              apiKeyToken: bearer || headerKey,
+              remoteAddress: req.socket.remoteAddress,
+              forwardedFor: Array.isArray(xff) ? xff[0] : xff,
+              trustProxy: Boolean(engine.config.trustProxy),
+            });
+            const decision = sharedRateLimiter.check(rateKey);
             if (!decision.allowed) {
               res.writeHead(429, {
                 'Content-Type': 'application/json',
@@ -916,7 +956,9 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
           res.end(JSON.stringify({ success: false, error: 'Method Not Allowed' }));
           return;
         }
-        await honoListener(req, res);
+        await requestMetaStorage.run({ remoteAddress: req.socket.remoteAddress }, () =>
+          honoListener(req, res)
+        );
       } catch (err) {
         if (!res.headersSent) {
           res.writeHead(500, { 'Content-Type': 'application/json' });

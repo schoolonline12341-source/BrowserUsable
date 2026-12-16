@@ -728,11 +728,13 @@ export interface BrowserUsableConfig {
   allowInsecureCdp?: boolean;
   closeRemoteCdp?: boolean;
   cdpStopUrl?: string;
+  cdpStopHeaders?: Record<string, string>;
   allowCdpEval?: boolean;
   allowCookieExport?: boolean;
   maxCdpSessions?: number;
   maxCdpTabsPerSession?: number;
   rateLimitPerMinute?: number;
+  trustProxy?: boolean;
   enableScheduler: boolean;
   allowLocalFileParse: boolean;
   allowedFileRoot?: string;
