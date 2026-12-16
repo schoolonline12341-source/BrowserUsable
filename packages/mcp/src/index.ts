@@ -44,17 +44,31 @@ export function createMcpNodeHandler(
       return true;
     }
 
-    if (pathname === '/sse' && req.method === 'GET') {
+    if (pathname === '/sse') {
+      if (req.method !== 'GET') {
+        res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'GET' });
+        res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+        return true;
+      }
       const sse = new SSEServerTransport('/messages', res);
       const sid = sse.sessionId || crypto.randomUUID();
-      sseTransports.set(sid, sse);
-      res.on('close', () => sseTransports.delete(sid));
       const server = createBrowserUsableMcpServer(engine, { profile });
+      sseTransports.set(sid, sse);
+      res.on('close', () => {
+        sseTransports.delete(sid);
+        void sse.close().catch(() => undefined);
+        void server.close().catch(() => undefined);
+      });
       await server.connect(sse);
       return true;
     }
 
-    if (pathname === '/messages' && req.method === 'POST') {
+    if (pathname === '/messages') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' });
+        res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+        return true;
+      }
       const sid = parsed.searchParams.get('sessionId') ?? '';
       const sse = sseTransports.get(sid);
       if (!sse) {

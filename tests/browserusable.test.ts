@@ -649,6 +649,14 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
     });
     expect(msgRes.status).toBe(202);
     controller.abort();
+
+    const wrongSseMethod = await fetch(`${apiUrl}/sse`, { method: 'POST' });
+    expect(wrongSseMethod.status).toBe(405);
+    expect(wrongSseMethod.headers.get('allow')).toBe('GET');
+
+    const wrongMessagesMethod = await fetch(`${apiUrl}/messages`);
+    expect(wrongMessagesMethod.status).toBe(405);
+    expect(wrongMessagesMethod.headers.get('allow')).toBe('POST');
   });
 
   it('connects over real stdio subprocess and executes tools cleanly', async () => {

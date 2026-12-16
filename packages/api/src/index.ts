@@ -924,7 +924,9 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
               return;
             }
           }
-          await handleMcp(req, res);
+          if (await handleMcp(req, res)) return;
+          res.writeHead(405, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'Method Not Allowed' }));
           return;
         }
         await honoListener(req, res);
