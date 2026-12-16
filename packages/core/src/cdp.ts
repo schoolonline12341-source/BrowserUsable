@@ -434,7 +434,19 @@ export class RawCdpClient {
   }
 
   async createTarget(url = 'about:blank', timeoutMs = 15_000): Promise<string> {
-    const created = await this.send('Target.createTarget', { url }, timeoutMs, false);
+    let created: Record<string, unknown>;
+    try {
+      created = await this.send('Target.createTarget', { url }, timeoutMs, false);
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (!this.browserRoot) {
+        throw new Error(
+          `${msg} (Target.createTarget typically requires a browser-root /devtools/browser WebSocket rather than a page-level /devtools/page socket.)`,
+          { cause: err }
+        );
+      }
+      throw err;
+    }
     const targetId = typeof created.targetId === 'string' ? created.targetId : '';
     if (!targetId) throw new Error('CDP Target.createTarget did not return a targetId');
     return targetId;
@@ -489,7 +501,6 @@ export class RawCdpClient {
   ): Promise<() => void> {
     if (mode === 'off') return () => undefined;
     const sendTarget: string | boolean = sessionId ?? true;
-    const prohibited = domainPolicy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
     const handler = (params: Record<string, unknown>) => {
       const requestId = typeof params.requestId === 'string' ? params.requestId : '';
       const req = params.request as { url?: string } | undefined;
@@ -500,6 +511,8 @@ export class RawCdpClient {
         void this.send('Fetch.continueRequest', { requestId }, 15_000, sendTarget).catch(() => undefined);
         return;
       }
+      // Read live domainPolicy dynamically on every paused request so mid-session updates apply to open tabs
+      const prohibited = domainPolicy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
       const blockedByProhibit =
         prohibited.length > 0 && prohibited.some((p) => matchesDomainPattern(url, p, 'prohibit'));
       const blockedByAllow =

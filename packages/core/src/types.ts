@@ -692,6 +692,9 @@ export interface BrowserUsableConfig {
   cdpInterceptMode?: CdpInterceptMode;
   allowInsecureCdp?: boolean;
   closeRemoteCdp?: boolean;
+  allowCdpEval?: boolean;
+  maxCdpSessions?: number;
+  maxCdpTabsPerSession?: number;
   enableScheduler: boolean;
   allowLocalFileParse: boolean;
   allowedFileRoot?: string;

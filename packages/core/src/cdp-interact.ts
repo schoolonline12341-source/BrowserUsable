@@ -26,7 +26,11 @@ interface CdpTabState {
   sessionId: string;
   owned: boolean;
   url: string;
+  displayUrl: string;
+  rawUrlForDisplay: string;
   title?: string;
+  rawTitleForDisplay?: string;
+  hasSecretFilled: boolean;
   indexedState?: IndexedPageState;
   lastSnapshotOrigin?: string;
   guardUnsubscribe?: () => void;
@@ -39,12 +43,42 @@ interface CdpLiveSession {
   activeTabId: string;
   tabCounter: number;
   policy: DomainPolicy;
+  hasSecretFilled: boolean;
   profile?: string;
   actionLog: ActionTraceEntry[];
   createdAt: string;
   lastActiveAt: number;
   mutex: Promise<void>;
   idleTimer?: ReturnType<typeof setTimeout>;
+}
+
+function redactUrlAndSecrets(urlStr: string, vault?: SecretVault): string {
+  if (!urlStr) return '';
+  return redactSecrets(redactUrlSecrets(urlStr), vault);
+}
+
+function redactTextAndUrls(text: string, vault?: SecretVault): string {
+  if (!text) return '';
+  const withSafeUrls = text.replace(/\b(?:wss?|https?):\/\/[^\s"'<>)]+/gi, (m) => redactUrlSecrets(m));
+  return redactSecrets(withSafeUrls, vault);
+}
+
+function mergeStickyDomains(
+  existing: string[] | undefined,
+  incoming: string[] | undefined
+): string[] | undefined {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...(existing ?? []), ...(incoming ?? [])]) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(trimmed);
+    }
+  }
+  return merged.length > 0 ? merged : undefined;
 }
 
 const KEY_DEFS: Record<string, { key: string; code: string; windowsVirtualKeyCode: number; text?: string }> =
@@ -240,6 +274,7 @@ function getOrigin(urlStr: string): string | null {
 
 export class CdpInteractManager {
   private sessions = new Map<string, CdpLiveSession>();
+  private pendingCreations = 0;
   private readonly idleTimeoutMs: number;
 
   constructor(
@@ -278,14 +313,26 @@ export class CdpInteractManager {
     }
   }
 
-  private persistSession(session: CdpLiveSession): void {
+  private setTabUrl(tab: CdpTabState, rawUrl: string, vault?: SecretVault): void {
+    tab.url = rawUrl;
+    if (vault !== undefined || tab.rawUrlForDisplay !== rawUrl) {
+      tab.displayUrl = redactUrlAndSecrets(rawUrl, vault);
+      tab.rawUrlForDisplay = rawUrl;
+    }
+  }
+
+  private persistSession(session: CdpLiveSession, vault?: SecretVault): void {
+    for (const t of session.tabs.values()) {
+      if (vault !== undefined) this.setTabUrl(t, t.url, vault);
+    }
     const active = session.tabs.get(session.activeTabId);
+    const activeUrl = active ? active.displayUrl : '';
     const state: InteractSessionState = {
       sessionId: session.id,
-      url: active?.url ?? '',
+      url: activeUrl,
       title: active?.title,
       mode: 'cdp',
-      history: active ? [active.url] : [],
+      history: active ? [activeUrl] : [],
       historyIndex: active ? 0 : -1,
       createdAt: session.createdAt,
       updatedAt: new Date().toISOString(),
@@ -296,9 +343,9 @@ export class CdpInteractManager {
       prohibitedDomains: session.policy.prohibitedDomains,
       tabs: [...session.tabs.values()].map((t) => ({
         id: t.id,
-        url: t.url,
+        url: t.displayUrl,
         title: t.title,
-        history: [t.url],
+        history: [t.displayUrl],
         historyIndex: 0,
       })),
       activeTabId: session.activeTabId,
@@ -310,40 +357,69 @@ export class CdpInteractManager {
   private getTabSummaries(session: CdpLiveSession): InteractTabSummary[] {
     return [...session.tabs.values()].map((t) => ({
       id: t.id,
-      url: t.url,
+      url: t.displayUrl,
       title: t.title,
       active: t.id === session.activeTabId,
     }));
   }
 
-  private async openNewTab(session: CdpLiveSession, initialUrl?: string): Promise<CdpTabState> {
-    session.tabCounter += 1;
-    const id = `tab-${session.tabCounter}`;
-    const targetId = await session.client.createTarget('about:blank');
-    const cdpSessionId = await session.client.attachTarget(targetId);
-    await session.client.enableDefaults(cdpSessionId);
-    const guardUnsubscribe = await session.client.enableSsrfGuardForSession(
-      cdpSessionId,
-      this.config.allowPrivateNetwork,
-      session.policy,
-      this.config.cdpInterceptMode ?? 'all'
-    );
-    const tab: CdpTabState = {
-      id,
-      targetId,
-      sessionId: cdpSessionId,
-      owned: true,
-      url: initialUrl ?? 'about:blank',
-      guardUnsubscribe,
-    };
-    session.tabs.set(id, tab);
-    if (initialUrl) {
-      await this.navigateTab(session, tab, initialUrl);
+  private async openNewTab(
+    session: CdpLiveSession,
+    initialUrl?: string,
+    vault?: SecretVault
+  ): Promise<CdpTabState> {
+    const maxTabs = this.config.maxCdpTabsPerSession ?? 8;
+    if (session.tabs.size >= maxTabs) {
+      throw new Error(`Maximum CDP tabs per session limit exceeded (${maxTabs})`);
     }
-    return tab;
+    const nextNum = session.tabCounter + 1;
+    const id = `tab-${nextNum}`;
+    let targetId = '';
+    let cdpSessionId = '';
+    let guardUnsubscribe: (() => void) | undefined;
+    try {
+      targetId = await session.client.createTarget('about:blank');
+      cdpSessionId = await session.client.attachTarget(targetId);
+      await session.client.enableDefaults(cdpSessionId);
+      guardUnsubscribe = await session.client.enableSsrfGuardForSession(
+        cdpSessionId,
+        this.config.allowPrivateNetwork,
+        session.policy,
+        this.config.cdpInterceptMode ?? 'all'
+      );
+      const startUrl = initialUrl ?? 'about:blank';
+      const tab: CdpTabState = {
+        id,
+        targetId,
+        sessionId: cdpSessionId,
+        owned: true,
+        url: startUrl,
+        displayUrl: redactUrlAndSecrets(startUrl, vault),
+        rawUrlForDisplay: startUrl,
+        hasSecretFilled: false,
+        guardUnsubscribe,
+      };
+      session.tabCounter = nextNum;
+      session.tabs.set(id, tab);
+      if (initialUrl) {
+        await this.navigateTab(session, tab, initialUrl, vault);
+      }
+      return tab;
+    } catch (err) {
+      guardUnsubscribe?.();
+      session.tabs.delete(id);
+      if (cdpSessionId) await session.client.detachSession(cdpSessionId).catch(() => undefined);
+      if (targetId) await session.client.closeTarget(targetId).catch(() => undefined);
+      throw err;
+    }
   }
 
-  private async navigateTab(session: CdpLiveSession, tab: CdpTabState, rawUrl: string): Promise<void> {
+  private async navigateTab(
+    session: CdpLiveSession,
+    tab: CdpTabState,
+    rawUrl: string,
+    vault?: SecretVault
+  ): Promise<void> {
     const targetUrl = normalizeUrl(rawUrl);
     assertUrlAllowedByPolicy(targetUrl, session.policy);
     await assertSafeUrl(targetUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
@@ -355,7 +431,7 @@ export class CdpInteractManager {
       assertUrlAllowedByPolicy(liveHref, session.policy);
       await assertSafeUrl(liveHref, { allowPrivateNetwork: this.config.allowPrivateNetwork });
     }
-    tab.url = liveHref || targetUrl;
+    this.setTabUrl(tab, liveHref || targetUrl, vault);
   }
 
   private async snapshotTab(
@@ -373,20 +449,44 @@ export class CdpInteractManager {
       truncated: boolean;
     }>(SNAPSHOT_SCRIPT, tab.sessionId);
 
-    const safeUrl = redactSecrets(raw?.url || tab.url, vault);
-    const safeTitle = redactSecrets(raw?.title || '', vault);
-    const safeHeadings = (raw?.headings ?? []).map((h) => redactSecrets(h, vault));
-    const safeContext = redactSecrets(raw?.contextText ?? '', vault);
+    const rawUrl = raw?.url || tab.url;
+    this.setTabUrl(tab, rawUrl, vault);
+    const rawTitle = raw?.title || '';
+    if (vault !== undefined || tab.rawTitleForDisplay !== rawTitle) {
+      tab.title = redactTextAndUrls(rawTitle, vault);
+      tab.rawTitleForDisplay = rawTitle;
+    }
+    const safeUrl = tab.displayUrl;
+    const safeTitle = tab.title ?? '';
+    const safeHeadings = (raw?.headings ?? []).map((h) => redactTextAndUrls(h, vault));
+    const safeContext = redactTextAndUrls(raw?.contextText ?? '', vault);
     const safeElements: IndexedElement[] = (raw?.elements ?? []).map((el) => ({
       ...el,
-      text: redactSecrets(el.text, vault),
-      value: el.value !== undefined ? redactSecrets(el.value, vault) : undefined,
-      href: el.href ? redactSecrets(el.href, vault) : undefined,
-      placeholder: el.placeholder ? redactSecrets(el.placeholder, vault) : undefined,
+      text: redactTextAndUrls(el.text, vault),
+      name: el.name ? redactTextAndUrls(el.name, vault) : undefined,
+      value: el.value !== undefined ? redactTextAndUrls(el.value, vault) : undefined,
+      href: el.href ? redactUrlAndSecrets(el.href, vault) : undefined,
+      placeholder: el.placeholder ? redactTextAndUrls(el.placeholder, vault) : undefined,
+      options: el.options ? el.options.map((o) => redactTextAndUrls(o, vault)) : undefined,
     }));
     const safeForms: IndexedForm[] = (raw?.forms ?? []).map((f) => ({
       ...f,
-      action: redactSecrets(f.action, vault),
+      id: f.id ? redactTextAndUrls(f.id, vault) : undefined,
+      name: f.name ? redactTextAndUrls(f.name, vault) : undefined,
+      action: redactUrlAndSecrets(f.action, vault),
+      fields: (f.fields ?? []).map((field) => ({
+        ...field,
+        name: redactTextAndUrls(field.name, vault),
+        value:
+          field.type === 'password'
+            ? field.value
+              ? '[masked]'
+              : undefined
+            : field.value !== undefined
+              ? redactTextAndUrls(field.value, vault)
+              : undefined,
+        placeholder: field.placeholder ? redactTextAndUrls(field.placeholder, vault) : undefined,
+      })),
     }));
 
     const lines: string[] = [`Page: ${safeTitle || '(untitled)'} (${safeUrl})`];
@@ -421,8 +521,6 @@ export class CdpInteractManager {
       truncated: Boolean(raw?.truncated),
     };
 
-    tab.url = raw?.url || tab.url;
-    tab.title = safeTitle;
     tab.lastSnapshotOrigin = getOrigin(raw?.url || tab.url) ?? undefined;
     tab.indexedState = state;
     return state;
@@ -458,7 +556,7 @@ export class CdpInteractManager {
     ref?: number,
     selector?: string,
     clear = false
-  ): Promise<void> {
+  ): Promise<{ isPassword: boolean }> {
     const script = `(() => {
       const el = ${findElementScript(ref, selector)};
       if (!el) return { error: 'Element not found (stale ref or missing selector)' };
@@ -467,9 +565,13 @@ export class CdpInteractManager {
       if (${JSON.stringify(clear)} && 'value' in el) {
         el.select?.();
       }
-      return { ok: true };
+      const isPassword = el.tagName?.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'password';
+      return { ok: true, isPassword };
     })()`;
-    const res = await session.client.evaluate<{ ok?: boolean; error?: string }>(script, tab.sessionId);
+    const res = await session.client.evaluate<{ ok?: boolean; isPassword?: boolean; error?: string }>(
+      script,
+      tab.sessionId
+    );
     if (!res?.ok) {
       throw new Error(res?.error ?? `Element ${ref !== undefined ? `[${ref}]` : selector} not found`);
     }
@@ -487,6 +589,7 @@ export class CdpInteractManager {
         tab.sessionId
       );
     }
+    return { isPassword: Boolean(res.isPassword) };
   }
 
   private async dispatchKey(session: CdpLiveSession, tab: CdpTabState, keyName: string): Promise<void> {
@@ -534,26 +637,28 @@ export class CdpInteractManager {
     tab: CdpTabState,
     action: ScrapeAction,
     summary: string,
-    vault?: SecretVault
+    vault?: SecretVault,
+    maskText = false
   ): void {
     const safeAction: ScrapeAction = {
       type: action.type,
       ...(action.index !== undefined ? { index: action.index } : {}),
       ...(action.selector ? { selector: action.selector } : {}),
       ...(action.secretKey ? { secretKey: action.secretKey } : {}),
-      ...(action.url ? { url: redactSecrets(action.url, vault) } : {}),
+      ...(action.url ? { url: redactUrlAndSecrets(action.url, vault) } : {}),
       ...(action.key ? { key: action.key } : {}),
       ...(action.direction ? { direction: action.direction } : {}),
       ...(action.type === 'fill' || action.type === 'write'
-        ? { text: redactSecrets(action.text ?? action.value ?? '', vault) }
+        ? { text: maskText ? '[masked]' : redactSecrets(action.text ?? action.value ?? '', vault) }
         : {}),
+      ...(action.type === 'select' ? { value: redactSecrets(action.value ?? action.text ?? '', vault) } : {}),
     };
     session.actionLog.push({
       timestamp: new Date().toISOString(),
       tabId: tab.id,
       action: safeAction,
-      resultUrl: redactSecrets(tab.url, vault),
-      summary: redactSecrets(summary, vault),
+      resultUrl: tab.displayUrl,
+      summary: redactTextAndUrls(summary, vault),
     });
   }
 
@@ -568,9 +673,9 @@ export class CdpInteractManager {
     switch (action.type) {
       case 'navigate': {
         if (!action.url) throw new Error('navigate action requires url');
-        await this.navigateTab(session, tab, action.url);
-        actionsExecuted.push(`navigate(${tab.url})`);
-        this.recordTrace(session, tab, action, `Navigated to ${tab.url}`, vault);
+        await this.navigateTab(session, tab, action.url, vault);
+        actionsExecuted.push(`navigate(${tab.displayUrl})`);
+        this.recordTrace(session, tab, action, `Navigated to ${tab.displayUrl}`, vault);
         break;
       }
       case 'wait': {
@@ -608,7 +713,7 @@ export class CdpInteractManager {
           assertUrlAllowedByPolicy(liveHref, session.policy);
           await assertSafeUrl(liveHref, { allowPrivateNetwork: this.config.allowPrivateNetwork });
         }
-        tab.url = liveHref || tab.url;
+        this.setTabUrl(tab, liveHref || tab.url, vault);
         actionsExecuted.push(`click(${action.index !== undefined ? `[${action.index}]` : action.selector})`);
         this.recordTrace(session, tab, action, `Clicked at (${Math.round(x)}, ${Math.round(y)})`, vault);
         break;
@@ -616,12 +721,29 @@ export class CdpInteractManager {
       case 'fill':
       case 'write': {
         const text = action.text ?? action.value ?? '';
-        await this.focusElement(session, tab, action.index, action.selector, action.type === 'fill');
+        const { isPassword } = await this.focusElement(
+          session,
+          tab,
+          action.index,
+          action.selector,
+          action.type === 'fill'
+        );
+        if (isPassword) {
+          tab.hasSecretFilled = true;
+          session.hasSecretFilled = true;
+        }
         await session.client.send('Input.insertText', { text }, 10_000, tab.sessionId);
         actionsExecuted.push(
           `${action.type}(${action.index !== undefined ? `[${action.index}]` : action.selector})`
         );
-        this.recordTrace(session, tab, action, `Entered text into element`, vault);
+        this.recordTrace(
+          session,
+          tab,
+          action,
+          isPassword ? 'Entered text into password field [masked]' : 'Entered text into element',
+          vault,
+          isPassword
+        );
         break;
       }
       case 'fill_secret': {
@@ -636,8 +758,12 @@ export class CdpInteractManager {
         assertUrlAllowedByPolicy(liveHref, session.policy);
         const resolved = resolveScopedSecret(vault, action.secretKey, liveHref);
         if (resolved === null) {
-          throw new Error(`Secret "${action.secretKey}" is missing or not allowed for ${liveHref}`);
+          throw new Error(
+            `Secret "${action.secretKey}" is missing or not allowed for ${redactUrlAndSecrets(liveHref, vault)}`
+          );
         }
+        tab.hasSecretFilled = true;
+        session.hasSecretFilled = true;
         await this.focusElement(session, tab, action.index, action.selector, true);
         await session.client.send('Input.insertText', { text: resolved }, 10_000, tab.sessionId);
         actionsExecuted.push(`fill_secret([redacted:${action.secretKey}])`);
@@ -658,13 +784,24 @@ export class CdpInteractManager {
       case 'press': {
         const key = action.key ?? 'Enter';
         await this.dispatchKey(session, tab, key);
-        if (key === 'Enter') await new Promise((r) => setTimeout(r, 300));
+        if (key === 'Enter') {
+          await new Promise((r) => setTimeout(r, 300));
+          const liveHref = await session.client
+            .evaluate<string>('location.href', tab.sessionId)
+            .catch(() => tab.url);
+          if (liveHref && /^https?:/i.test(liveHref)) {
+            assertUrlAllowedByPolicy(liveHref, session.policy);
+            await assertSafeUrl(liveHref, { allowPrivateNetwork: this.config.allowPrivateNetwork });
+          }
+          this.setTabUrl(tab, liveHref || tab.url, vault);
+        }
         actionsExecuted.push(`press(${key})`);
         this.recordTrace(session, tab, action, `Pressed ${key}`, vault);
         break;
       }
       case 'select': {
         const val = action.value ?? action.text ?? '';
+        const safeVal = redactSecrets(val, vault);
         const script = `(() => {
           const el = ${findElementScript(action.index, action.selector)};
           if (!el) return { error: 'Element not found' };
@@ -675,8 +812,8 @@ export class CdpInteractManager {
         })()`;
         const res = await session.client.evaluate<{ ok?: boolean; error?: string }>(script, tab.sessionId);
         if (!res?.ok) throw new Error(res?.error ?? 'select failed');
-        actionsExecuted.push(`select(${val})`);
-        this.recordTrace(session, tab, action, `Selected value "${redactSecrets(val, vault)}"`, vault);
+        actionsExecuted.push(`select(${safeVal})`);
+        this.recordTrace(session, tab, action, `Selected value "${safeVal}"`, vault);
         break;
       }
       case 'scroll': {
@@ -711,9 +848,9 @@ export class CdpInteractManager {
           tab.sessionId
         );
         await new Promise((r) => setTimeout(r, 300));
-        tab.url = entry.url;
+        this.setTabUrl(tab, entry.url, vault);
         actionsExecuted.push(action.type);
-        this.recordTrace(session, tab, action, `Navigated ${action.type} to ${entry.url}`, vault);
+        this.recordTrace(session, tab, action, `Navigated ${action.type} to ${tab.displayUrl}`, vault);
         break;
       }
       case 'screenshot': {
@@ -748,12 +885,22 @@ export class CdpInteractManager {
           assertUrlAllowedByPolicy(liveHref, session.policy);
           await assertSafeUrl(liveHref, { allowPrivateNetwork: this.config.allowPrivateNetwork });
         }
-        tab.url = liveHref || tab.url;
+        this.setTabUrl(tab, liveHref || tab.url, vault);
         actionsExecuted.push('submit');
         this.recordTrace(session, tab, action, 'Submitted form', vault);
         break;
       }
       case 'evaluate': {
+        if (!this.config.allowCdpEval) {
+          throw new Error(
+            'Refusing evaluate: arbitrary JavaScript execution is disabled by default. Set BROWSERUSABLE_ALLOW_CDP_EVAL=true to opt in.'
+          );
+        }
+        if (tab.hasSecretFilled || session.hasSecretFilled) {
+          throw new Error(
+            'Refusing evaluate: arbitrary JavaScript execution is blocked on sessions that have received fill_secret or password input.'
+          );
+        }
         if (!action.script) throw new Error('evaluate requires script');
         await session.client.evaluate(action.script, tab.sessionId);
         actionsExecuted.push('evaluate(script)');
@@ -777,6 +924,7 @@ export class CdpInteractManager {
     }
 
     let session = req.sessionId ? this.sessions.get(req.sessionId) : undefined;
+    let justCreatedSession = false;
     if (!session) {
       if (!req.url) {
         return {
@@ -789,13 +937,26 @@ export class CdpInteractManager {
           error: 'Provide "url" to start a new CDP session (or a valid active "sessionId").',
         };
       }
+      const maxSessions = this.config.maxCdpSessions ?? 4;
+      if (this.sessions.size + this.pendingCreations >= maxSessions) {
+        return {
+          success: false,
+          sessionId: req.sessionId ?? '',
+          url: redactUrlAndSecrets(req.url, req.secrets),
+          mode: 'cdp',
+          output: '',
+          actionsExecuted: [],
+          error: `Maximum concurrent CDP sessions limit exceeded (${maxSessions}). Close an active session or raise BROWSERUSABLE_MAX_CDP_SESSIONS.`,
+        };
+      }
       const sessionId = req.sessionId ?? crypto.randomUUID();
       let client: RawCdpClient | null = null;
+      this.pendingCreations += 1;
       try {
         const startUrl = normalizeUrl(req.url);
         const policy: DomainPolicy = {
           allowedDomains: req.allowedDomains,
-          prohibitedDomains: req.prohibitedDomains,
+          prohibitedDomains: mergeStickyDomains(undefined, req.prohibitedDomains),
         };
         assertUrlAllowedByPolicy(startUrl, policy);
         await assertSafeUrl(startUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
@@ -814,6 +975,7 @@ export class CdpInteractManager {
           activeTabId: '',
           tabCounter: 0,
           policy,
+          hasSecretFilled: false,
           profile: req.profile,
           actionLog: [],
           createdAt: new Date().toISOString(),
@@ -821,30 +983,47 @@ export class CdpInteractManager {
           mutex: Promise.resolve(),
         };
 
-        const initialTab = await this.openNewTab(session, startUrl);
+        const initialTab = await this.openNewTab(session, startUrl, req.secrets);
         session.activeTabId = initialTab.id;
         this.sessions.set(sessionId, session);
         this.touchIdleTimer(session);
+        justCreatedSession = true;
       } catch (err) {
+        if (session) {
+          for (const t of session.tabs.values()) {
+            t.guardUnsubscribe?.();
+            await client?.detachSession(t.sessionId).catch(() => undefined);
+            if (t.owned) await client?.closeTarget(t.targetId).catch(() => undefined);
+          }
+        }
         if (client) await client.close().catch(() => undefined);
-        const safeMsg = (err as Error).message.replace(/\b(?:wss?|https?):\/\/[^\s"'<>]+/gi, (m) =>
-          redactUrlSecrets(m)
+        const safeMsg = redactSecrets(
+          (err as Error).message.replace(/\b(?:wss?|https?):\/\/[^\s"'<>]+/gi, (m) => redactUrlSecrets(m)),
+          req.secrets
         );
         return {
           success: false,
           sessionId,
-          url: req.url,
+          url: redactUrlAndSecrets(req.url, req.secrets),
           mode: 'cdp',
           output: '',
           actionsExecuted: [],
           error: `CDP session error: ${safeMsg}`,
         };
+      } finally {
+        this.pendingCreations -= 1;
       }
     }
 
     return this.runExclusive(session, async () => {
       if (req.allowedDomains !== undefined) session!.policy.allowedDomains = req.allowedDomains;
-      if (req.prohibitedDomains !== undefined) session!.policy.prohibitedDomains = req.prohibitedDomains;
+      // Keep session prohibitedDomains sticky: follow-up calls may add deny entries, never clear existing ones
+      if (req.prohibitedDomains !== undefined) {
+        session!.policy.prohibitedDomains = mergeStickyDomains(
+          session!.policy.prohibitedDomains,
+          req.prohibitedDomains
+        );
+      }
       if (req.profile !== undefined) session!.profile = req.profile;
 
       const actionsExecuted: string[] = [];
@@ -853,9 +1032,13 @@ export class CdpInteractManager {
 
       try {
         if (req.tabAction === 'new') {
-          const tab = await this.openNewTab(session!, req.url);
-          session!.activeTabId = tab.id;
-          actionsExecuted.push(`tab:new(${tab.id})`);
+          if (justCreatedSession) {
+            actionsExecuted.push(`tab:new(${session!.activeTabId})`);
+          } else {
+            const tab = await this.openNewTab(session!, req.url, req.secrets);
+            session!.activeTabId = tab.id;
+            actionsExecuted.push(`tab:new(${tab.id})`);
+          }
         } else if (req.tabAction === 'switch' && req.tabId) {
           if (!session!.tabs.has(req.tabId)) throw new Error(`Tab "${req.tabId}" not found`);
           session!.activeTabId = req.tabId;
@@ -879,8 +1062,8 @@ export class CdpInteractManager {
         const prevState = activeTab.indexedState;
 
         if (!req.tabAction && req.url && normalizeUrl(req.url) !== activeTab.url) {
-          await this.navigateTab(session!, activeTab, req.url);
-          actionsExecuted.push(`navigate(${activeTab.url})`);
+          await this.navigateTab(session!, activeTab, req.url, req.secrets);
+          actionsExecuted.push(`navigate(${activeTab.displayUrl})`);
         }
 
         const toRun: ScrapeAction[] = [
@@ -907,7 +1090,7 @@ export class CdpInteractManager {
 
         const nextState = await this.snapshotTab(session!, activeTab, req.secrets);
         const stateDiff = diffIndexedStates(prevState, nextState);
-        this.persistSession(session!);
+        this.persistSession(session!, req.secrets);
 
         const format = req.stateFormat ?? 'both';
         const output = nextState.text;
@@ -948,7 +1131,7 @@ export class CdpInteractManager {
         return {
           success: false,
           sessionId: session!.id,
-          url: session!.tabs.get(session!.activeTabId)?.url ?? '',
+          url: session!.tabs.get(session!.activeTabId)?.displayUrl ?? '',
           mode: 'cdp',
           output: '',
           tabs: this.getTabSummaries(session!),

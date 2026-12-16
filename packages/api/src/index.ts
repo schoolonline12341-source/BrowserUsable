@@ -254,17 +254,23 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
         : undefined,
   });
 
+  const interactStatus = (res: { success: boolean; error?: string }): 200 | 400 | 429 => {
+    if (res.success) return 200;
+    if (/limit exceeded/i.test(res.error ?? '')) return 429;
+    return 400;
+  };
+
   app.post('/api/v1/session', async (c) => {
     const body = (await c.req.json()) as Record<string, unknown>;
     const res = await engine.interact(parseInteractBody(body));
-    return c.json(res, res.success ? 200 : 400);
+    return c.json(res, interactStatus(res));
   });
 
   app.post('/api/v1/session/:sessionId', async (c) => {
     const sessionId = c.req.param('sessionId');
     const body = (await c.req.json()) as Record<string, unknown>;
     const res = await engine.interact(parseInteractBody(body, sessionId));
-    return c.json(res, res.success ? 200 : 400);
+    return c.json(res, interactStatus(res));
   });
 
   app.get('/api/v1/session/:sessionId', (c) => {

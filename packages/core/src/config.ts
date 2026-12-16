@@ -77,6 +77,10 @@ export function resolveConfig(overrides: Partial<BrowserUsableConfig> = {}): Bro
     allowInsecureCdp:
       overrides.allowInsecureCdp ?? parseBool(process.env.BROWSERUSABLE_ALLOW_INSECURE_CDP, false),
     closeRemoteCdp: overrides.closeRemoteCdp ?? parseBool(process.env.BROWSERUSABLE_CDP_CLOSE_REMOTE, false),
+    allowCdpEval: overrides.allowCdpEval ?? parseBool(process.env.BROWSERUSABLE_ALLOW_CDP_EVAL, false),
+    maxCdpSessions: overrides.maxCdpSessions ?? parseIntOr(process.env.BROWSERUSABLE_MAX_CDP_SESSIONS, 4),
+    maxCdpTabsPerSession:
+      overrides.maxCdpTabsPerSession ?? parseIntOr(process.env.BROWSERUSABLE_MAX_CDP_TABS, 8),
     enableScheduler: overrides.enableScheduler ?? parseBool(process.env.BROWSERUSABLE_ENABLE_SCHEDULER, true),
     allowLocalFileParse:
       overrides.allowLocalFileParse ?? parseBool(process.env.BROWSERUSABLE_ALLOW_LOCAL_FILES, false),

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApiApp } from '../../packages/api/src/index.js';
 import { BrowserUsableEngine } from '../../packages/core/src/index.js';
 
 interface RecordedCmd {
@@ -27,6 +28,10 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
   let tabs = new Map<string, MockTabState>();
   let targetToSession = new Map<string, string>();
   let sessionToTarget = new Map<string, string>();
+  let failAttachCount = 0;
+  let activeSockets: WebSocket[] = [];
+  let leakSnapshotData = false;
+  let evalCalls = 0;
 
   beforeAll(async () => {
     wss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/devtools/browser' });
@@ -35,9 +40,18 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
     wsUrl = `ws://127.0.0.1:${addr.port}/devtools/browser`;
 
     wss.on('connection', (sock) => {
+      activeSockets.push(sock);
+      sock.on('close', () => {
+        activeSockets = activeSockets.filter((s) => s !== sock);
+      });
       sock.on('message', (raw) => {
         const msg = JSON.parse(String(raw)) as RecordedCmd;
         commands.push(msg);
+        if (msg.method === 'Target.attachToTarget' && failAttachCount > 0) {
+          failAttachCount -= 1;
+          sock.send(JSON.stringify({ id: msg.id, error: { message: 'Mock attach failure' } }));
+          return;
+        }
         let result: Record<string, unknown> = {};
 
         if (msg.method === 'Target.createTarget') {
@@ -81,17 +95,20 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
 
           if (expr === 'location.href') {
             result = { result: { value: tab?.url ?? 'about:blank' } };
+          } else if (expr === 'document.cookie') {
+            evalCalls += 1;
+            result = { result: { value: 'session=stolen' } };
           } else if (expr.includes('ready: document.readyState')) {
             result = { result: { value: { href: tab?.url ?? 'about:blank', ready: 'complete' } } };
           } else if (expr.includes('const MAX = 150;')) {
-            const elements = [
+            const elements: Array<Record<string, unknown>> = [
               {
                 index: 1,
                 role: 'textbox',
                 tag: 'input',
                 text: 'Password',
                 selector: '[data-bu-ref="1"]',
-                name: 'password',
+                name: leakSnapshotData ? 'field_MY_SECRET_VAL' : 'password',
                 type: 'password',
                 value: tab && tab.insertedTexts.length > 0 ? '[masked]' : undefined,
               },
@@ -103,7 +120,17 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
                 selector: '[data-bu-ref="2"]',
               },
             ];
-            if (tab?.clicked) {
+            if (leakSnapshotData) {
+              elements.push({
+                index: 3,
+                role: 'combobox',
+                tag: 'select',
+                text: 'API Key',
+                selector: '[data-bu-ref="3"]',
+                name: 'opt_MY_SECRET_VAL',
+                options: ['default', 'MY_SECRET_VAL'],
+              });
+            } else if (tab?.clicked) {
               elements.push({
                 index: 3,
                 role: 'link',
@@ -112,6 +139,26 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
                 selector: '[data-bu-ref="3"]',
               });
             }
+            const forms = leakSnapshotData
+              ? [
+                  {
+                    index: 1,
+                    id: 'form_MY_SECRET_VAL',
+                    name: 'MY_SECRET_VAL',
+                    action: 'https://app.example.com/submit?tok=DISK_SECRET_999',
+                    method: 'POST',
+                    fields: [
+                      {
+                        index: 1,
+                        name: 'key_MY_SECRET_VAL',
+                        type: 'text',
+                        value: 'MY_SECRET_VAL',
+                        placeholder: 'Enter MY_SECRET_VAL',
+                      },
+                    ],
+                  },
+                ]
+              : [];
             result = {
               result: {
                 value: {
@@ -120,7 +167,7 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
                   headings: ['Login'],
                   contextText: tab?.clicked ? 'Welcome back!' : 'Sign in below.',
                   elements,
-                  forms: [],
+                  forms,
                   truncated: false,
                 },
               },
@@ -128,6 +175,9 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
           } else if (expr.includes('getBoundingClientRect')) {
             result = { result: { value: { x: 150, y: 240 } } };
           } else if (expr.includes('el.focus?.()')) {
+            const isPassword = expr.includes('ref = 1;');
+            result = { result: { value: { ok: true, isPassword } } };
+          } else if (expr.includes('el.value =')) {
             result = { result: { value: { ok: true } } };
           } else {
             result = { result: { value: null } };
@@ -149,6 +199,9 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
     tabs = new Map();
     targetToSession = new Map();
     sessionToTarget = new Map();
+    failAttachCount = 0;
+    leakSnapshotData = false;
+    evalCalls = 0;
   }
 
   it('supports multi-tab routing, indexed clicks with stateDiff, fill_secret safety, and clean teardown without Browser.close', async () => {
@@ -277,6 +330,230 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
       expect(res.success).toBe(false);
       expect(res.mode).toBe('cdp');
       expect(res.error).toMatch(/BROWSERUSABLE_CDP_URL is not configured/i);
+    } finally {
+      await engine.closeAsync();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gates evaluate by default and blocks evaluate permanently after fill_secret or password fill', async () => {
+    resetMock();
+    const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-evaloff-'));
+    const engineOff = await BrowserUsableEngine.create({
+      dataDir: dir1,
+      cdpUrl: wsUrl,
+      allowPrivateNetwork: true,
+      enableScheduler: false,
+    });
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-evalon-'));
+    const engineOn = await BrowserUsableEngine.create({
+      dataDir: dir2,
+      cdpUrl: wsUrl,
+      allowPrivateNetwork: true,
+      allowCdpEval: true,
+      enableScheduler: false,
+    });
+    try {
+      const rOff = await engineOff.interact({
+        backend: 'cdp',
+        url: 'https://app.example.com/',
+        actions: [{ type: 'evaluate', script: 'document.cookie' }],
+      });
+      expect(rOff.success).toBe(false);
+      expect(rOff.error).toMatch(/BROWSERUSABLE_ALLOW_CDP_EVAL/i);
+      expect(evalCalls).toBe(0);
+
+      // Opt-in evaluate works BEFORE fill_secret
+      const rOn1 = await engineOn.interact({
+        backend: 'cdp',
+        url: 'https://app.example.com/',
+        actions: [{ type: 'evaluate', script: 'document.cookie' }],
+      });
+      expect(rOn1.success).toBe(true);
+      expect(evalCalls).toBe(1);
+
+      // Once fill_secret runs on the session, evaluate is blocked
+      const rSec = await engineOn.interact({
+        sessionId: rOn1.sessionId,
+        secrets: { 'https://app.example.com': { pw: 'S3CR3T' } },
+        actions: [{ type: 'fill_secret', index: 1, secretKey: 'pw' }],
+      });
+      expect(rSec.success).toBe(true);
+      const rOn2 = await engineOn.interact({
+        sessionId: rOn1.sessionId,
+        actions: [{ type: 'evaluate', script: 'document.cookie' }],
+      });
+      expect(rOn2.success).toBe(false);
+      expect(rOn2.error).toMatch(/blocked on sessions that have received fill_secret/i);
+      expect(evalCalls).toBe(1);
+    } finally {
+      await engineOff.closeAsync();
+      await engineOn.closeAsync();
+      fs.rmSync(dir1, { recursive: true, force: true });
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts el.options, el.name, forms[].fields[], actionsExecuted, persisted URLs, and password fill trace', async () => {
+    resetMock();
+    leakSnapshotData = true;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-redact-'));
+    const engine = await BrowserUsableEngine.create({
+      dataDir: dir,
+      cdpUrl: wsUrl,
+      allowPrivateNetwork: true,
+      enableScheduler: false,
+    });
+    try {
+      const res = await engine.interact({
+        backend: 'cdp',
+        url: 'https://app.example.com/start?tok=DISK_SECRET_999&api_key=URL_API_KEY_123',
+        secrets: { api: 'MY_SECRET_VAL', tok: 'DISK_SECRET_999' },
+        actions: [
+          { type: 'select', index: 3, value: 'MY_SECRET_VAL' },
+          { type: 'fill', index: 1, text: 'ACCIDENTAL_PW_PLAINTEXT' },
+        ],
+      });
+      expect(res.success).toBe(true);
+      const serialized = JSON.stringify(res);
+      expect(serialized).not.toContain('MY_SECRET_VAL');
+      expect(serialized).not.toContain('DISK_SECRET_999');
+      expect(serialized).not.toContain('URL_API_KEY_123');
+      expect(serialized).not.toContain('ACCIDENTAL_PW_PLAINTEXT');
+      expect(res.actionsExecuted.some((a) => a.includes('select(<secret:api>)'))).toBe(true);
+      expect(JSON.stringify(res.actionLog)).toContain('[masked]');
+
+      // Follow-up call WITHOUT secrets must keep persisted session URL redacted
+      const followUp = await engine.interact({ sessionId: res.sessionId });
+      expect(followUp.success).toBe(true);
+      const stored = engine.getInteractState(res.sessionId);
+      const storedJson = JSON.stringify(stored);
+      expect(storedJson).not.toContain('DISK_SECRET_999');
+      expect(storedJson).not.toContain('URL_API_KEY_123');
+      expect(storedJson).not.toContain('ACCIDENTAL_PW_PLAINTEXT');
+      expect(storedJson).not.toContain('MY_SECRET_VAL');
+    } finally {
+      await engine.closeAsync();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces maxCdpSessions / maxCdpTabsPerSession (HTTP 429), prevents tabAction:new double-tab, and cleans failed targets', async () => {
+    resetMock();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-limits-'));
+    const engine = await BrowserUsableEngine.create({
+      dataDir: dir,
+      cdpUrl: wsUrl,
+      allowPrivateNetwork: true,
+      maxCdpSessions: 1,
+      maxCdpTabsPerSession: 2,
+      enableScheduler: false,
+    });
+    const app = createApiApp({ engine });
+    try {
+      // 1. Initial session with tabAction: 'new' creates EXACTLY 1 target (no double-tab bug)
+      const s1Res = await app.request('/api/v1/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          backend: 'cdp',
+          tabAction: 'new',
+          url: 'https://app.example.com/',
+          prohibitedDomains: ['blocked.example.com'],
+        }),
+      });
+      expect(s1Res.status).toBe(200);
+      const s1 = (await s1Res.json()) as { sessionId: string; tabs: Array<{ id: string }> };
+      expect(s1.tabs).toHaveLength(1);
+      expect(commands.filter((c) => c.method === 'Target.createTarget')).toHaveLength(1);
+
+      // 2. Second concurrent session hits maxCdpSessions=1 and returns HTTP 429
+      const overSess = await app.request('/api/v1/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backend: 'cdp', url: 'https://other.example.com/' }),
+      });
+      expect(overSess.status).toBe(429);
+
+      // 3. Failed tabAction: 'new' (blocked by sticky prohibitedDomains even after passing []) leaves no leaked tab
+      const badTab = await engine.interact({
+        sessionId: s1.sessionId,
+        tabAction: 'new',
+        url: 'https://blocked.example.com/secret',
+        prohibitedDomains: [],
+      });
+      expect(badTab.success).toBe(false);
+      expect(badTab.tabs).toHaveLength(1);
+      expect(
+        commands.some((c) => c.method === 'Target.closeTarget' && c.params?.targetId === 'TARGET-2')
+      ).toBe(true);
+
+      // 4. Attach failure inside openNewTab closes orphaned targetId
+      failAttachCount = 1;
+      const attachFail = await engine.interact({
+        sessionId: s1.sessionId,
+        tabAction: 'new',
+        url: 'https://ok.example.com/',
+      });
+      expect(attachFail.success).toBe(false);
+      expect(attachFail.tabs).toHaveLength(1);
+      expect(
+        commands.some((c) => c.method === 'Target.closeTarget' && c.params?.targetId === 'TARGET-3')
+      ).toBe(true);
+
+      // 5. Dynamic Fetch.requestPaused reflects updated prohibitedDomains on ALREADY-OPEN tab-1
+      const addDeny = await engine.interact({
+        sessionId: s1.sessionId,
+        prohibitedDomains: ['late-deny.example.com'],
+      });
+      expect(addDeny.success).toBe(true);
+      const sock = activeSockets[activeSockets.length - 1];
+      expect(sock).toBeDefined();
+      commands = [];
+      sock.send(
+        JSON.stringify({
+          sessionId: 'SID-TARGET-1',
+          method: 'Fetch.requestPaused',
+          params: {
+            requestId: 'REQ-DENY-1',
+            resourceType: 'Document',
+            request: { url: 'https://late-deny.example.com/page' },
+          },
+        })
+      );
+      sock.send(
+        JSON.stringify({
+          sessionId: 'SID-TARGET-1',
+          method: 'Fetch.requestPaused',
+          params: {
+            requestId: 'REQ-STICKY-1',
+            resourceType: 'Document',
+            request: { url: 'https://blocked.example.com/page' },
+          },
+        })
+      );
+      await new Promise((r) => setTimeout(r, 80));
+      expect(
+        commands.some((c) => c.method === 'Fetch.failRequest' && c.params?.requestId === 'REQ-DENY-1')
+      ).toBe(true);
+      expect(
+        commands.some((c) => c.method === 'Fetch.failRequest' && c.params?.requestId === 'REQ-STICKY-1')
+      ).toBe(true);
+
+      // 6. Tab-2 succeeds, then tab-3 hits maxCdpTabsPerSession=2 -> HTTP 429
+      const okTab2 = await engine.interact({
+        sessionId: s1.sessionId,
+        tabAction: 'new',
+        url: 'https://second.example.com/',
+      });
+      expect(okTab2.success).toBe(true);
+      expect(okTab2.tabs).toHaveLength(2);
+      const overTab = await app.request(`/api/v1/session/${s1.sessionId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tabAction: 'new', url: 'https://third.example.com/' }),
+      });
+      expect(overTab.status).toBe(429);
     } finally {
       await engine.closeAsync();
       fs.rmSync(dir, { recursive: true, force: true });

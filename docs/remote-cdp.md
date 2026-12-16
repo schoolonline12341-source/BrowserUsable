@@ -12,8 +12,9 @@ BrowserUsable's raw CDP client (`packages/core/src/cdp.ts`) works on **both Node
 - **One persistent WebSocket per session**: serialized via a per-session async mutex so concurrent actions never scramble element refs (`data-bu-ref`).
 - **Multi-tab support**: `tabAction: "new" | "switch" | "close" | "list"` maps 1:1 to `Target.createTarget`, `Target.attachToTarget({ flatten: true })`, and `Target.closeTarget`, with per-tab `Fetch.enable` SSRF/domain-policy interception respecting `BROWSERUSABLE_CDP_INTERCEPT`.
 - **Real DOM & input dispatch**: snapshots visible interactive elements across document + open Shadow DOM (masking password values strictly as `[masked]`), dispatches `Input.dispatchMouseEvent`, `Input.insertText`, `Input.dispatchKeyEvent`, `Page.getNavigationHistory`, and `Page.captureScreenshot`.
-- **Secret safety**: `fill_secret` checks origin stability since the last snapshot, resolves strictly via `resolveScopedSecret()` against live `location.href`, and sends plaintext only via `Input.insertText` (never persisted or written to `actionLog` or snapshots).
-- **Lifecycle & limits**: idle sessions automatically detach and close created targets after **10 minutes** (without calling `Browser.close` unless `BROWSERUSABLE_CDP_CLOSE_REMOTE=true`). Remote cookies live inside the remote browser context (not BrowserUsable's local `cookies.ts` jar). Cross-origin iframes (OOPIFs) are outside the current main-frame + open Shadow DOM scope.
+- **Secret safety**: `fill_secret` checks origin stability since the last snapshot, resolves strictly via `resolveScopedSecret()` against live `location.href`, and sends plaintext only via `Input.insertText` (never persisted or written to `actionLog` or snapshots). `evaluate` is **disabled by default** (`BROWSERUSABLE_ALLOW_CDP_EVAL=false`) and permanently blocked on any session that has received `fill_secret` or password input.
+- **Resource & policy bounds**: concurrent CDP sessions and tabs per session are capped (`BROWSERUSABLE_MAX_CDP_SESSIONS=4`, `BROWSERUSABLE_MAX_CDP_TABS=8`; REST returns HTTP `429` when exceeded). Session `prohibitedDomains` are sticky across follow-up calls, and `Fetch.requestPaused` reads live `domainPolicy` dynamically on every request.
+- **Lifecycle & limits**: multi-tab `Target.createTarget` requires a browser-root WebSocket (`/devtools/browser...`) rather than a page-level `/devtools/page/...` socket. Idle sessions automatically detach and close created targets after **10 minutes** (without calling `Browser.close` unless `BROWSERUSABLE_CDP_CLOSE_REMOTE=true`). Remote cookies live inside the remote browser context (not BrowserUsable's local `cookies.ts` jar). Cross-origin iframes (OOPIFs) are outside the current main-frame + open Shadow DOM scope.
 
 ---
 
@@ -42,6 +43,9 @@ npm run build
 | `BROWSERUSABLE_CDP_INTERCEPT` | `all` | `all` (full SSRF + domain policy via `Fetch.enable`), `document` (`Document` navigations only — cuts remote WS latency), or `off` (explicit operator opt-out) |
 | `BROWSERUSABLE_ALLOW_INSECURE_CDP` | `false` | Allow non-loopback `ws://` or `http://` CDP URLs (trusted private networks only) |
 | `BROWSERUSABLE_CDP_CLOSE_REMOTE` | `false` | Send `Browser.close` on disconnect; leave `false` to detach cleanly without killing externally owned browsers |
+| `BROWSERUSABLE_ALLOW_CDP_EVAL` | `false` | Allow `action.type: "evaluate"` on CDP sessions (still blocked on any session that received `fill_secret` or password input) |
+| `BROWSERUSABLE_MAX_CDP_SESSIONS` | `4` | Maximum concurrent persistent CDP sessions (`429` via REST when exceeded) |
+| `BROWSERUSABLE_MAX_CDP_TABS` | `8` | Maximum open tabs per persistent CDP session (`429` via REST when exceeded) |
 
 Secret redaction: `redactUrlSecrets()` masks URL userinfo (`[redacted]@`), sensitive query parameters on HTTP(S), and **all** query values on `ws://`/`wss://` URLs across `detectBrowser().note`, `GET /api/v1/doctor`, the Web Playground `UsageView`, scrape warnings, and CDP error messages.
 
