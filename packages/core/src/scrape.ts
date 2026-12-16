@@ -135,7 +135,9 @@ export class ScraperService {
     const browserInfo =
       useBrowserMode === 'never'
         ? { available: false, note: '' }
-        : await detectBrowser(this.config.chromePath, false, this.config.cdpUrl);
+        : await detectBrowser(this.config.chromePath, false, this.config.cdpUrl, {
+            allowInsecureCdp: this.config.allowInsecureCdp,
+          });
     const shouldTryBrowserFirst =
       (useBrowserMode === 'always' || wantScreenshot || hasActions) && browserInfo.available;
     if (
@@ -190,6 +192,10 @@ export class ScraperService {
               allowedDomains: options.allowedDomains,
               prohibitedDomains: options.prohibitedDomains,
             },
+            headers: this.config.cdpHeaders,
+            interceptMode: this.config.cdpInterceptMode,
+            allowInsecureCdp: this.config.allowInsecureCdp,
+            closeRemoteCdp: this.config.closeRemoteCdp,
             onError: (reason) => warnings.push(`CDP render failed, fell back to HTTP: ${reason}`),
           });
           if (rendered) {
@@ -328,6 +334,10 @@ export class ScraperService {
                 allowedDomains: options.allowedDomains,
                 prohibitedDomains: options.prohibitedDomains,
               },
+              headers: this.config.cdpHeaders,
+              interceptMode: this.config.cdpInterceptMode,
+              allowInsecureCdp: this.config.allowInsecureCdp,
+              closeRemoteCdp: this.config.closeRemoteCdp,
               onError: (reason) => warnings.push(`CDP render failed, kept HTTP result: ${reason}`),
             });
             if (rendered) {

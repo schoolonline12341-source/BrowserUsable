@@ -22,9 +22,26 @@ export function normalizeUrl(raw: string): string {
   return parsed.toString();
 }
 
+const SENSITIVE_QUERY_KEYS = new Set([
+  'token',
+  'apikey',
+  'api_key',
+  'key',
+  'secret',
+  'sig',
+  'signature',
+  'authorization',
+  'auth',
+  'access_token',
+  'password',
+  'pass',
+  'session',
+  'sessionid',
+]);
+
 /**
- * Redacts userinfo credentials and query parameter values from URLs (e.g. tokenized wss:// CDP URLs)
- * before displaying them in doctor responses, UI views, warnings, or error messages.
+ * Redacts userinfo credentials and sensitive query parameter values (and ALL query values on ws/wss URLs)
+ * with `[redacted]` before displaying URLs in doctor responses, UI views, warnings, or error messages.
  */
 export function redactUrlSecrets(raw: string): string {
   const trimmed = raw.trim();
@@ -33,23 +50,29 @@ export function redactUrlSecrets(raw: string): string {
     const parsed = new URL(trimmed);
     const hasCreds = Boolean(parsed.username || parsed.password);
     if (hasCreds) {
-      parsed.username = '***';
+      parsed.username = 'redacted';
       parsed.password = '';
     }
     parsed.hash = '';
+    const isWs = parsed.protocol === 'wss:' || parsed.protocol === 'ws:';
     if (parsed.search) {
-      const redactedParams = new URLSearchParams();
-      for (const key of parsed.searchParams.keys()) {
-        redactedParams.append(key, '***');
+      const pairs: string[] = [];
+      for (const [key, value] of parsed.searchParams.entries()) {
+        if (isWs || SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+          pairs.push(`${encodeURIComponent(key)}=[redacted]`);
+        } else {
+          pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+        }
       }
-      // Preserve literal '***' instead of URL-encoding '*' as '%2A'
-      parsed.search = `?${[...redactedParams.keys()].map((k) => `${encodeURIComponent(k)}=***`).join('&')}`;
+      parsed.search = `?${pairs.join('&')}`;
     }
-    return parsed.toString().replace(/%2A%2A%2A/gi, '***');
+    let out = parsed.toString();
+    if (hasCreds) out = out.replace('://redacted@', '://[redacted]@');
+    return out.replace(/%5Bredacted%5D/gi, '[redacted]');
   } catch {
     return trimmed
-      .replace(/:\/\/[^/@\s]+@/, '://***@')
-      .replace(/\?[^#\s]*/, '?***')
+      .replace(/:\/\/[^/@\s]+@/, '://[redacted]@')
+      .replace(/\?[^#\s]*/, '?[redacted]')
       .replace(/#.*$/, '');
   }
 }

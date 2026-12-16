@@ -20,7 +20,15 @@ interface DoctorData {
   nodeVersion: string;
   platform: string;
   storage: { backend: string; path: string };
-  browser: { available: boolean; kind?: string; executablePath?: string; cdpUrl?: string; note: string };
+  browser: {
+    available: boolean;
+    kind?: string;
+    executablePath?: string;
+    cdpUrl?: string;
+    cdpInterceptMode?: string;
+    interactBackend?: string;
+    note: string;
+  };
   llm: { configured: boolean; provider?: string; model?: string; note: string };
   searchProviders: { free: string[]; optionalConfigured: string[] };
   security: { allowPrivateNetwork: boolean; respectRobotsTxt: boolean; apiKeyRequired: boolean };
@@ -235,6 +243,12 @@ export function UsageView() {
               {doctor.browser.cdpUrl && (
                 <div className="mono" style={{ fontSize: 11.5, color: 'var(--green)', marginTop: 2 }}>
                   CDP: {doctor.browser.cdpUrl}
+                  {doctor.browser.cdpInterceptMode ? ` (intercept: ${doctor.browser.cdpInterceptMode})` : ''}
+                </div>
+              )}
+              {doctor.browser.interactBackend && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Interact backend: {doctor.browser.interactBackend}
                 </div>
               )}
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>

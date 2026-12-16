@@ -31,14 +31,17 @@ describe('security & robots unit tests', () => {
     expect(normalizeUrl('http://example.com/path?a=1#frag')).toBe('http://example.com/path?a=1');
   });
 
-  it('redacts URL userinfo, query token values, and fragments', () => {
+  it('redacts URL userinfo, sensitive query params, all ws/wss query values, and fragments', () => {
     expect(redactUrlSecrets('wss://user:supersecret@cdp.example.com/ws?apiKey=sk_live_123&sid=abc#x')).toBe(
-      'wss://***@cdp.example.com/ws?apiKey=***&sid=***'
+      'wss://[redacted]@cdp.example.com/ws?apiKey=[redacted]&sid=[redacted]'
     );
     expect(redactUrlSecrets('wss://cdp.example.com/ws?token=tok_secret')).toBe(
-      'wss://cdp.example.com/ws?token=***'
+      'wss://cdp.example.com/ws?token=[redacted]'
     );
-    expect(redactUrlSecrets('not a url?secret=xyz#frag')).toBe('not a url?***');
+    expect(redactUrlSecrets('https://api.example.com/cdp?token=abc&region=us')).toBe(
+      'https://api.example.com/cdp?token=[redacted]&region=us'
+    );
+    expect(redactUrlSecrets('not a url?secret=xyz#frag')).toBe('not a url?[redacted]');
     expect(redactUrlSecrets('http://127.0.0.1:9222')).toBe('http://127.0.0.1:9222/');
   });
 

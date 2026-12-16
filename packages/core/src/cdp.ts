@@ -2,18 +2,27 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isInsecureRemoteCdpUrl, isLoopbackHostname } from './browser.js';
 import { startPinnedBrowserProxy, type PinnedBrowserProxy } from './browser-proxy.js';
 import { isUrlAllowedByPolicy, matchesDomainPattern, type DomainPolicy } from './domains.js';
 import { assertSafeUrl, redactUrlSecrets } from './security.js';
+import type { CdpInterceptMode } from './types.js';
 
 /**
- * Zero-dependency raw Chrome DevTools Protocol (CDP) client built on Node 22's
- * native WebSocket for direct headless Chromium control.
+ * Raw Chrome DevTools Protocol (CDP) client supporting Node 22+ native WebSocket
+ * and automatic `ws` fallback on Node 20 (or whenever custom handshake headers
+ * are passed via BROWSERUSABLE_CDP_HEADERS).
  *
  * Works with any local Chrome/Chromium/Edge/Brave binary OR any remote CDP
- * endpoint (e.g. BROWSERUSABLE_CDP_URL=http://127.0.0.1:9222) without requiring
- * Playwright to be installed.
+ * endpoint (e.g. wss://provider.example/connect?token=... or an authenticated
+ * tunneled http/https Chrome endpoint) without requiring Playwright.
  */
+
+interface CdpSocketLike {
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: string, listener: (ev: { data?: unknown }) => void): void;
+}
 
 interface PendingCommand {
   resolve: (value: Record<string, unknown>) => void;
@@ -31,24 +40,58 @@ export interface CdpAXNode {
   backendDOMNodeId?: number;
 }
 
+export interface CdpConnectOptions {
+  headers?: Record<string, string>;
+  allowInsecure?: boolean;
+  isRemote?: boolean;
+  closeRemote?: boolean;
+}
+
+async function openCdpSocket(wsUrl: string, headers?: Record<string, string>): Promise<CdpSocketLike> {
+  const hasHeaders = Boolean(headers && Object.keys(headers).length > 0);
+  if (!hasHeaders && typeof globalThis.WebSocket === 'function') {
+    return new globalThis.WebSocket(wsUrl) as unknown as CdpSocketLike;
+  }
+  // Node 20 fallback (or custom handshake headers, which standard WebSocket API does not support)
+  const mod = await import('ws');
+  const WsCtor = (mod.default ?? mod.WebSocket) as unknown as new (
+    url: string,
+    opts?: { headers?: Record<string, string> }
+  ) => CdpSocketLike;
+  return new WsCtor(wsUrl, hasHeaders ? { headers } : undefined);
+}
+
 export class RawCdpClient {
-  private ws: WebSocket;
+  private ws: CdpSocketLike;
   private nextId = 1;
   private pending = new Map<number, PendingCommand>();
   private eventListeners = new Map<string, Array<(params: Record<string, unknown>) => void>>();
   private closed = false;
   private proc: ChildProcess | null = null;
   private userDataDir: string | null = null;
+  private sessionId: string | null = null;
+  private createdTargetId: string | null = null;
+  private isRemote = false;
+  private closeRemote = false;
 
-  private constructor(ws: WebSocket, proc: ChildProcess | null = null, userDataDir: string | null = null) {
+  private constructor(
+    ws: CdpSocketLike,
+    proc: ChildProcess | null = null,
+    userDataDir: string | null = null,
+    isRemote = false,
+    closeRemote = false
+  ) {
     this.ws = ws;
     this.proc = proc;
     this.userDataDir = userDataDir;
+    this.isRemote = isRemote;
+    this.closeRemote = closeRemote;
 
     this.ws.addEventListener('message', (ev) => {
       try {
         const msg = JSON.parse(String(ev.data)) as {
           id?: number;
+          sessionId?: string;
           method?: string;
           params?: Record<string, unknown>;
           result?: Record<string, unknown>;
@@ -63,6 +106,7 @@ export class RawCdpClient {
             else p.resolve(msg.result ?? {});
           }
         } else if (typeof msg.method === 'string') {
+          if (this.sessionId && msg.sessionId && msg.sessionId !== this.sessionId) return;
           const listeners = this.eventListeners.get(msg.method);
           if (listeners) {
             const params = msg.params ?? {};
@@ -84,19 +128,42 @@ export class RawCdpClient {
     });
   }
 
+  /** Rejects non-loopback ws:// or http:// CDP endpoints unless allowInsecure is explicitly true. */
+  static assertSecureEndpoint(endpoint: string, allowInsecure = false): void {
+    if (!allowInsecure && isInsecureRemoteCdpUrl(endpoint)) {
+      throw new Error(
+        `Refusing insecure remote CDP endpoint (${redactUrlSecrets(endpoint)}). Use wss:// or https://, or set BROWSERUSABLE_ALLOW_INSECURE_CDP=true for a trusted private network.`
+      );
+    }
+  }
+
+  /** Rewrites loopback webSocketDebuggerUrl values returned by tunneled /json/list to match the public endpoint. */
+  static rewriteLoopbackWsUrl(wsUrl: string, baseEndpoint: URL): string {
+    try {
+      const parsedWs = new URL(wsUrl);
+      if (!isLoopbackHostname(baseEndpoint.hostname) && isLoopbackHostname(parsedWs.hostname)) {
+        parsedWs.protocol = baseEndpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+        // Assign hostname and port separately so WHATWG URL clears any old loopback port (e.g. :9222)
+        parsedWs.hostname = baseEndpoint.hostname;
+        parsedWs.port = baseEndpoint.port;
+        return parsedWs.toString();
+      }
+      return wsUrl;
+    } catch {
+      return wsUrl;
+    }
+  }
+
   static async connect(
     wsUrl: string,
     timeoutMs = 10_000,
     proc: ChildProcess | null = null,
-    userDataDir: string | null = null
+    userDataDir: string | null = null,
+    options: CdpConnectOptions = {}
   ): Promise<RawCdpClient> {
-    if (typeof WebSocket === 'undefined') {
-      throw new Error(
-        'Global WebSocket not available (requires Node.js >= 22, or NODE_OPTIONS=--experimental-websocket on Node 20.10+)'
-      );
-    }
+    RawCdpClient.assertSecureEndpoint(wsUrl, options.allowInsecure);
     const safeWsUrl = redactUrlSecrets(wsUrl);
-    const ws = new WebSocket(wsUrl);
+    const ws = await openCdpSocket(wsUrl, options.headers);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         ws.close();
@@ -111,44 +178,104 @@ export class RawCdpClient {
         reject(new Error(`CDP WebSocket failed to connect to ${safeWsUrl}`));
       });
     });
-    return new RawCdpClient(ws, proc, userDataDir);
+
+    const isRemote =
+      options.isRemote ??
+      (() => {
+        try {
+          return !isLoopbackHostname(new URL(wsUrl).hostname);
+        } catch {
+          return false;
+        }
+      })();
+    const client = new RawCdpClient(ws, proc, userDataDir, isRemote, Boolean(options.closeRemote));
+
+    // If attached to a browser-root WebSocket (/devtools/browser...), create and flatten-attach a page target
+    let pathname: string;
+    try {
+      pathname = new URL(wsUrl).pathname;
+    } catch {
+      pathname = '';
+    }
+    if (pathname.includes('/devtools/browser')) {
+      try {
+        const created = await client.send('Target.createTarget', { url: 'about:blank' }, timeoutMs, false);
+        const targetId = typeof created.targetId === 'string' ? created.targetId : '';
+        if (targetId) {
+          client.createdTargetId = targetId;
+          const attached = await client.send(
+            'Target.attachToTarget',
+            { targetId, flatten: true },
+            timeoutMs,
+            false
+          );
+          if (typeof attached.sessionId === 'string' && attached.sessionId) {
+            client.sessionId = attached.sessionId;
+          }
+        }
+      } catch (err) {
+        await client.close();
+        throw err;
+      }
+    }
+    return client;
   }
 
-  /** Connects to a CDP HTTP base URL (e.g. http://127.0.0.1:9222) or direct ws:// / wss:// URL */
-  static async connectFromEndpoint(endpoint: string, timeoutMs = 10_000): Promise<RawCdpClient> {
+  /** Connects to a CDP HTTP(S) base URL or direct ws:// / wss:// URL */
+  static async connectFromEndpoint(
+    endpoint: string,
+    timeoutMs = 10_000,
+    options: CdpConnectOptions = {}
+  ): Promise<RawCdpClient> {
+    RawCdpClient.assertSecureEndpoint(endpoint, options.allowInsecure);
     if (endpoint.startsWith('ws://') || endpoint.startsWith('wss://')) {
-      return RawCdpClient.connect(endpoint, timeoutMs);
+      return RawCdpClient.connect(endpoint, timeoutMs, null, null, options);
     }
-    const base = endpoint.replace(/\/$/, '');
-    const parsedBase = new URL(base);
-    const isLoopbackHost = (h: string) =>
-      ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(h.toLowerCase());
-    const ensureReachableWs = (wsUrl: string) => {
-      const parsedWs = new URL(wsUrl);
-      if (!isLoopbackHost(parsedBase.hostname) && isLoopbackHost(parsedWs.hostname)) {
-        throw new Error(
-          `Remote CDP /json/list returned unreachable loopback webSocketDebuggerUrl (${redactUrlSecrets(wsUrl)}). Configure your reverse proxy to rewrite webSocketDebuggerUrl and Host, or pass a direct wss:// session endpoint.`
-        );
-      }
-      return wsUrl;
-    };
 
-    const listRes = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!listRes.ok) throw new Error(`CDP /json/list returned HTTP ${listRes.status}`);
+    const base = endpoint.replace(/\/$/, '');
+    const parsedBase = new URL(endpoint);
+    const wsScheme = parsedBase.protocol === 'https:' ? 'wss:' : 'ws:';
+    const browserFallbackUrl = `${wsScheme}//${parsedBase.host}/devtools/browser${parsedBase.search}`;
+    const isRemote = !isLoopbackHostname(parsedBase.hostname);
+    const connectOpts: CdpConnectOptions = { ...options, isRemote };
+    const fetchHeaders = options.headers;
+
+    const listRes = await fetch(`${base}/json/list`, {
+      headers: fetchHeaders,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (listRes.status === 404) {
+      // Chrome 136+ chrome://inspect/#remote-debugging omits /json/list; try browser-root WS directly
+      return RawCdpClient.connect(browserFallbackUrl, timeoutMs, null, null, connectOpts);
+    }
+    if (!listRes.ok) {
+      throw new Error(`CDP /json/list returned HTTP ${listRes.status} for ${redactUrlSecrets(base)}`);
+    }
+
     const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
     const pageTarget =
       targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl) ??
       targets.find((t) => t.webSocketDebuggerUrl);
-    if (!pageTarget?.webSocketDebuggerUrl) {
-      const newRes = await fetch(`${base}/json/new?about:blank`, {
-        method: 'PUT',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const created = (await newRes.json()) as { webSocketDebuggerUrl?: string };
-      if (!created.webSocketDebuggerUrl) throw new Error('No debuggable CDP page target found');
-      return RawCdpClient.connect(ensureReachableWs(created.webSocketDebuggerUrl), timeoutMs);
+    if (pageTarget?.webSocketDebuggerUrl) {
+      const targetWs = RawCdpClient.rewriteLoopbackWsUrl(pageTarget.webSocketDebuggerUrl, parsedBase);
+      return RawCdpClient.connect(targetWs, timeoutMs, null, null, connectOpts);
     }
-    return RawCdpClient.connect(ensureReachableWs(pageTarget.webSocketDebuggerUrl), timeoutMs);
+
+    // Empty target list — try /json/new, otherwise fall back to browser-root WS
+    const newRes = await fetch(`${base}/json/new?about:blank`, {
+      method: 'PUT',
+      headers: fetchHeaders,
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch(() => null);
+    if (newRes && newRes.ok) {
+      const created = (await newRes.json()) as { webSocketDebuggerUrl?: string };
+      if (created.webSocketDebuggerUrl) {
+        const targetWs = RawCdpClient.rewriteLoopbackWsUrl(created.webSocketDebuggerUrl, parsedBase);
+        return RawCdpClient.connect(targetWs, timeoutMs, null, null, connectOpts);
+      }
+    }
+    return RawCdpClient.connect(browserFallbackUrl, timeoutMs, null, null, connectOpts);
   }
 
   /** Launches a fresh headless Chrome/Chromium process directly with --remote-debugging-port=0 */
@@ -210,14 +337,13 @@ export class RawCdpClient {
         });
       });
 
-      // Attach to a page target rather than browser root
       const parsed = new URL(wsUrl);
       const httpBase = `http://${parsed.hostname}:${parsed.port}`;
       const listRes = await fetch(`${httpBase}/json/list`, { signal: AbortSignal.timeout(5000) });
       const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
       const pageWs =
         targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl ?? wsUrl;
-      return await RawCdpClient.connect(pageWs, timeoutMs, proc, userDataDir);
+      return await RawCdpClient.connect(pageWs, timeoutMs, proc, userDataDir, { isRemote: false });
     } catch (err) {
       cleanupOnError();
       throw err;
@@ -227,17 +353,20 @@ export class RawCdpClient {
   send(
     method: string,
     params: Record<string, unknown> = {},
-    timeoutMs = 15_000
+    timeoutMs = 15_000,
+    useSession = true
   ): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new Error('CDP client is closed'));
     const id = this.nextId++;
+    const payload: Record<string, unknown> = { id, method, params };
+    if (useSession && this.sessionId) payload.sessionId = this.sessionId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP command "${method}" timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      this.ws.send(JSON.stringify(payload));
     });
   }
 
@@ -248,12 +377,17 @@ export class RawCdpClient {
   }
 
   /**
-   * Enables CDP Fetch interception to block SSRF redirects/subrequests and domain-policy violations
-   * before Chrome sends them. Locally launched Chrome also routes through startPinnedBrowserProxy
-   * for DNS pinning; pre-launched remote CDP endpoints (BROWSERUSABLE_CDP_URL) still resolve DNS
-   * internally inside the remote browser.
+   * Enables CDP Fetch interception to block SSRF redirects/subrequests and domain-policy violations.
+   * - `all`: intercepts every HTTP(S) request (default for local Chrome & untrusted targets).
+   * - `document`: intercepts only `Document` requests (avoids per-subresource WS round-trips over remote CDP).
+   * - `off`: skips Fetch.enable entirely (only when explicitly configured by the operator).
    */
-  async enableSsrfGuard(allowPrivateNetwork = false, domainPolicy?: DomainPolicy): Promise<void> {
+  async enableSsrfGuard(
+    allowPrivateNetwork = false,
+    domainPolicy?: DomainPolicy,
+    mode: CdpInterceptMode = 'all'
+  ): Promise<void> {
+    if (mode === 'off') return;
     const prohibited = domainPolicy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
     this.on('Fetch.requestPaused', (params) => {
       const requestId = typeof params.requestId === 'string' ? params.requestId : '';
@@ -280,66 +414,86 @@ export class RawCdpClient {
         .catch(() => this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }))
         .catch(() => undefined);
     });
-    await this.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    const patterns =
+      mode === 'document' ? [{ urlPattern: '*', resourceType: 'Document' }] : [{ urlPattern: '*' }];
+    await this.send('Fetch.enable', { patterns });
   }
 
   async enableDefaults(): Promise<void> {
-    await Promise.allSettled([
-      this.send('Page.enable'),
-      this.send('Runtime.enable'),
-      this.send('Accessibility.enable'),
-    ]);
+    await this.send('Page.enable');
+    await this.send('Runtime.enable');
+    await this.send('DOM.enable').catch(() => undefined);
+    await this.send('Accessibility.enable').catch(() => undefined);
   }
 
-  async navigate(url: string, waitMs = 600): Promise<void> {
-    const prevHref = await this.evaluate<string>('location.href').catch(() => 'about:blank');
+  async navigate(url: string, waitMs = 400): Promise<void> {
     await this.send('Page.navigate', { url });
-    // Wait for navigation to commit past previous URL (e.g. about:blank) and finish loading
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 150));
-      try {
-        const state = await this.evaluate<{ href: string; ready: string }>(
-          '({ href: location.href, ready: document.readyState })'
-        );
-        const committed = state.href !== prevHref || url.startsWith('about:') || url === prevHref;
-        if (committed && (state.ready === 'complete' || state.ready === 'interactive')) break;
-      } catch {
-        // execution context resets during navigation
-      }
-    }
-    if (waitMs > 0) await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
+    await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
   }
 
-  async evaluate<T = unknown>(expression: string): Promise<T> {
+  async getContent(): Promise<{ html: string; url: string }> {
     const res = await this.send('Runtime.evaluate', {
-      expression,
+      expression: 'JSON.stringify({ html: document.documentElement.outerHTML, url: location.href })',
       returnByValue: true,
-      awaitPromise: true,
     });
-    const resultObj = res.result as { value?: T } | undefined;
-    return resultObj?.value as T;
-  }
-
-  async getContent(): Promise<{ html: string; url: string; title: string }> {
-    const data = await this.evaluate<{ html: string; url: string; title: string }>(
-      '({ html: document.documentElement.outerHTML, url: location.href, title: document.title })'
-    );
-    return data ?? { html: '', url: '', title: '' };
+    const result = res.result as { value?: string } | undefined;
+    if (result?.value) {
+      const parsed = JSON.parse(result.value) as { html: string; url: string };
+      return parsed;
+    }
+    return { html: '', url: '' };
   }
 
   async getAXTree(): Promise<CdpAXNode[]> {
     const res = await this.send('Accessibility.getFullAXTree');
-    return (res.nodes as CdpAXNode[] | undefined) ?? [];
+    return Array.isArray(res.nodes) ? (res.nodes as CdpAXNode[]) : [];
   }
 
   async screenshotPngBase64(): Promise<string> {
     const res = await this.send('Page.captureScreenshot', { format: 'png' });
-    const data = String(res.data ?? '');
-    return `data:image/png;base64,${data}`;
+    const data = typeof res.data === 'string' ? res.data : '';
+    return data ? `data:image/png;base64,${data}` : '';
+  }
+
+  async clickAt(x: number, y: number): Promise<void> {
+    await this.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y,
+      button: 'left',
+      clickCount: 1,
+    });
+    await this.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x,
+      y,
+      button: 'left',
+      clickCount: 1,
+    });
+  }
+
+  async insertText(text: string): Promise<void> {
+    await this.send('Input.insertText', { text });
   }
 
   async close(): Promise<void> {
+    if (!this.closed) {
+      if (this.sessionId) {
+        await this.send('Target.detachFromTarget', { sessionId: this.sessionId }, 1500, false).catch(
+          () => undefined
+        );
+        this.sessionId = null;
+      }
+      if (this.createdTargetId) {
+        await this.send('Target.closeTarget', { targetId: this.createdTargetId }, 1500, false).catch(
+          () => undefined
+        );
+        this.createdTargetId = null;
+      }
+      if (this.isRemote && this.closeRemote) {
+        await this.send('Browser.close', {}, 1500, false).catch(() => undefined);
+      }
+    }
     this.closed = true;
     try {
       this.ws.close();
@@ -373,7 +527,10 @@ export async function renderWithRawCdp(options: {
   wantScreenshot?: boolean;
   allowPrivateNetwork?: boolean;
   domainPolicy?: DomainPolicy;
-  interceptRemote?: boolean;
+  headers?: Record<string, string>;
+  interceptMode?: CdpInterceptMode;
+  allowInsecureCdp?: boolean;
+  closeRemoteCdp?: boolean;
   onError?: (reason: string) => void;
 }): Promise<{ html: string; url: string; statusCode: number; screenshotBase64?: string } | null> {
   let client: RawCdpClient | null = null;
@@ -381,7 +538,11 @@ export async function renderWithRawCdp(options: {
   try {
     if (options.cdpUrl) {
       // External pre-launched browser: cannot retroactively inject --proxy-server, guarded via Fetch.requestPaused
-      client = await RawCdpClient.connectFromEndpoint(options.cdpUrl);
+      client = await RawCdpClient.connectFromEndpoint(options.cdpUrl, 10_000, {
+        headers: options.headers,
+        allowInsecure: options.allowInsecureCdp,
+        closeRemote: options.closeRemoteCdp,
+      });
     } else if (options.executablePath) {
       pinnedProxy = await startPinnedBrowserProxy({
         allowPrivateNetwork: options.allowPrivateNetwork,
@@ -392,26 +553,22 @@ export async function renderWithRawCdp(options: {
       return null;
     }
     await client.enableDefaults();
-    const shouldIntercept = options.cdpUrl
-      ? (options.interceptRemote ?? process.env.BROWSERUSABLE_CDP_INTERCEPT !== 'false')
-      : true;
-    if (shouldIntercept) {
-      await client.enableSsrfGuard(options.allowPrivateNetwork, options.domainPolicy);
-    }
+    const mode: CdpInterceptMode = options.cdpUrl ? (options.interceptMode ?? 'all') : 'all';
+    await client.enableSsrfGuard(options.allowPrivateNetwork, options.domainPolicy, mode);
     await client.navigate(options.url, options.waitFor ?? 400);
     const { html, url } = await client.getContent();
     const screenshotBase64 = options.wantScreenshot ? await client.screenshotPngBase64() : undefined;
     return { html, url: url || options.url, statusCode: 200, screenshotBase64 };
   } catch (err) {
-    const safeMsg = redactUrlSecrets((err as Error).message);
+    const rawMsg = (err as Error).message;
+    const safeMsg = rawMsg.replace(/\b(?:wss?|https?):\/\/[^\s"'<>]+/gi, (m) => redactUrlSecrets(m));
     options.onError?.(safeMsg);
     if (process.env.BROWSERUSABLE_DEBUG) {
       console.error(`[browserusable:cdp] failed for ${options.url}: ${safeMsg}`);
     }
     return null;
   } finally {
-    // Note: closing the WebSocket client does not terminate billed remote cloud sessions;
-    // stop those via the provider's REST stop API or session TTL.
+    // External cloud sessions are detached without Browser.close unless BROWSERUSABLE_CDP_CLOSE_REMOTE=true.
     if (client) await client.close();
     if (pinnedProxy) {
       try {

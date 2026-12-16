@@ -1,6 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
-import type { BrowserUsableConfig } from './types.js';
+import type { BrowserUsableConfig, CdpInterceptMode } from './types.js';
 
 export const VERSION = '1.0.0';
 
@@ -13,6 +13,39 @@ function parseIntOr(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+export function parseCdpHeaders(raw: string | undefined): Record<string, string> | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k.trim() && v !== undefined && v !== null) out[k.trim()] = String(v);
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const out: Record<string, string> = {};
+  for (const part of trimmed.split(',')) {
+    const idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key && val) out[key] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function parseCdpInterceptMode(raw: string | undefined): CdpInterceptMode {
+  const val = (raw ?? '').trim().toLowerCase();
+  if (val === 'document' || val === 'doc') return 'document';
+  if (val === 'off' || val === 'false' || val === '0' || val === 'none') return 'off';
+  return 'all';
 }
 
 export function resolveConfig(overrides: Partial<BrowserUsableConfig> = {}): BrowserUsableConfig {
@@ -38,6 +71,12 @@ export function resolveConfig(overrides: Partial<BrowserUsableConfig> = {}): Bro
       overrides.perDomainDelayMs ?? parseIntOr(process.env.BROWSERUSABLE_DOMAIN_DELAY_MS, 150),
     chromePath: overrides.chromePath ?? process.env.BROWSERUSABLE_CHROME_PATH ?? process.env.CHROME_PATH,
     cdpUrl: overrides.cdpUrl ?? process.env.BROWSERUSABLE_CDP_URL,
+    cdpHeaders: overrides.cdpHeaders ?? parseCdpHeaders(process.env.BROWSERUSABLE_CDP_HEADERS),
+    cdpInterceptMode:
+      overrides.cdpInterceptMode ?? parseCdpInterceptMode(process.env.BROWSERUSABLE_CDP_INTERCEPT),
+    allowInsecureCdp:
+      overrides.allowInsecureCdp ?? parseBool(process.env.BROWSERUSABLE_ALLOW_INSECURE_CDP, false),
+    closeRemoteCdp: overrides.closeRemoteCdp ?? parseBool(process.env.BROWSERUSABLE_CDP_CLOSE_REMOTE, false),
     enableScheduler: overrides.enableScheduler ?? parseBool(process.env.BROWSERUSABLE_ENABLE_SCHEDULER, true),
     allowLocalFileParse:
       overrides.allowLocalFileParse ?? parseBool(process.env.BROWSERUSABLE_ALLOW_LOCAL_FILES, false),

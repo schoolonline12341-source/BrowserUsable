@@ -152,8 +152,11 @@ print(results)
 
 | Env Var | Effect |
 | --- | --- |
-| `BROWSERUSABLE_CDP_URL` | Attach to a remote Chrome/Chromium CDP endpoint via **Node 22+ native `WebSocket`** (no Playwright required; read-only `scrape` HTML/screenshots only — e.g. `wss://provider.example/connect?token=<session-token>`) |
-| `BROWSERUSABLE_CDP_INTERCEPT` | Set to `false` only if a remote CDP provider rejects or throttles `Fetch.enable` subresource interception (default `true` for SSRF/domain-policy guarding) |
+| `BROWSERUSABLE_CDP_URL` | Attach to a remote Chrome/Chromium CDP endpoint (Node 20 via `ws` fallback or Node 22+ native `WebSocket`; read-only `scrape` only — `interact` uses HTTP Virtual DOM). See [`docs/remote-cdp.md`](docs/remote-cdp.md) |
+| `BROWSERUSABLE_CDP_HEADERS` | Optional auth headers for remote CDP `/json/list` & WebSocket upgrades (JSON object or comma-separated `Key:Value`) |
+| `BROWSERUSABLE_CDP_INTERCEPT` | `all` (default) \| `document` (fewer remote WS round-trips) \| `off` (explicit operator opt-out) |
+| `BROWSERUSABLE_ALLOW_INSECURE_CDP` | Set `true` only on trusted private networks to allow non-loopback `ws://` / `http://` CDP URLs (default `false`) |
+| `BROWSERUSABLE_CDP_CLOSE_REMOTE` | Set `true` to send `Browser.close` on disconnect (default `false`: detach cleanly without killing external sessions) |
 | `BROWSERUSABLE_CHROME_PATH` | Explicit path to local Chrome/Chromium executable |
 | `BROWSERUSABLE_DATA_DIR` | Custom SQLite/JSON storage directory (default `.browserusable`) |
 | `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*`, `/mcp`, `/sse`, `/messages` |
@@ -165,13 +168,12 @@ print(results)
 ## Security & Runtime Boundaries
 
 - **DNS pinning & SSRF protection**: Direct HTTP fetches use `pinnedNodeFetch` (resolves DNS once, rejects private/internal IPv4/IPv6 ranges, and connects directly to the validated IP). Locally launched Playwright and raw-CDP Chromium browsers route all HTTP(S) traffic (including loopback via `<-loopback>`) through an ephemeral loopback DNS-pinning proxy (`startPinnedBrowserProxy`) with `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1` in addition to request interception (`page.route` / `Fetch.requestPaused`). If you attach to a pre-launched external browser via `BROWSERUSABLE_CDP_URL`, `--proxy-server` cannot be injected retroactively, so that remote browser resolves DNS internally while `Fetch.requestPaused` still guards every request and redirect.
-- **Remote CDP limits & secret redaction (`BROWSERUSABLE_CDP_URL`)**:
-  - Requires **Node.js >= 22** native global `WebSocket` (or `NODE_OPTIONS=--experimental-websocket` on Node 20.10+). On Node 20 without `WebSocket`, `/api/v1/doctor` reports `available: false` and `scrape` appends a warning instead of failing silently.
-  - Wired **only into read-only `scrape`** (rendered HTML + screenshot capture). Multi-tab `interact` sessions use the built-in zero-dep virtual DOM + `SmartFetcher` cookie/form engine (not CDP or Playwright).
-  - Query parameter values and URL userinfo credentials in `BROWSERUSABLE_CDP_URL` (e.g. tokenized `wss://` provider URLs) are redacted via `redactUrlSecrets()` in `/api/v1/doctor`, `detectBrowser().note`, the Web Playground UI, scrape warnings, and CDP error messages.
-  - Closing the CDP WebSocket client does **not** terminate billed remote cloud browser sessions — stop them via your provider's REST stop API or configure a session TTL.
-  - `Fetch.enable` pauses every subresource across the remote WebSocket, which adds round-trip latency and may fail on providers that restrict `Fetch`; use `BROWSERUSABLE_CDP_INTERCEPT=false` only when necessary (and understand that disables in-browser redirect/subrequest SSRF interception).
-  - Avoid exposing local Chrome with a bare unauthenticated `cloudflared` quick tunnel to `http://localhost:9222`: Chrome rejects non-loopback `Host` headers on `/json/list`, returns unreachable `ws://127.0.0.1:...` `webSocketDebuggerUrl` values (which BrowserUsable now detects and rejects with a clear error), and Chrome 136+ ignores `--remote-debugging-port` on default profiles without a fresh `--user-data-dir`. Use an authenticated direct `wss://` session URL or a reverse proxy that enforces auth and rewrites both `Host` and `webSocketDebuggerUrl`.
+- **Remote CDP limits & secret redaction (`BROWSERUSABLE_CDP_URL`)**: See [`docs/remote-cdp.md`](docs/remote-cdp.md) for verified setup steps (cloud `wss://` sessions, `cloudflared` `originRequest.httpHostHeader: 127.0.0.1:9222`, `ngrok --host-header="127.0.0.1:9222"`, Chrome 136+ fresh `--user-data-dir`, and tunnel auth). Key behaviors:
+  - Works on **Node 20 (`ws` fallback) and Node 22+ (native `WebSocket`)**; custom `BROWSERUSABLE_CDP_HEADERS` also route through `ws`. Non-loopback `ws://`/`http://` endpoints are rejected unless `BROWSERUSABLE_ALLOW_INSECURE_CDP=true`.
+  - Wired **only into read-only `scrape`** (rendered HTML + screenshot capture); `GET /api/v1/doctor` explicitly reports `interactBackend: "http-virtual-dom"`.
+  - `redactUrlSecrets()` masks URL userinfo (`[redacted]@`), sensitive HTTP(S) query params, and all `ws://`/`wss://` query values across `/api/v1/doctor`, `detectBrowser().note`, `UsageView`, scrape warnings, and CDP errors.
+  - Loopback `webSocketDebuggerUrl` values from tunneled `/json/list` or `/json/new` are rewritten to the public endpoint scheme/host/port; `404` or empty `/json/list` falls back to `/devtools/browser` with automatic `Target.createTarget` + `Target.attachToTarget` (`flatten: true`) and clean detach (unless `BROWSERUSABLE_CDP_CLOSE_REMOTE=true`).
+  - `BROWSERUSABLE_CDP_INTERCEPT=document` limits `Fetch.enable` to `Document` requests to avoid per-subresource remote WS round-trips (`off` requires explicit opt-in). Closing the WS client does not end billed cloud sessions — use the provider's REST stop API or TTL.
 - **MCP CORS**: `/mcp`, `/sse`, and `/messages` emit no cross-origin CORS headers by default (safe for local CLI/desktop MCP clients). Set `BROWSERUSABLE_CORS_ORIGINS` to explicitly opt in browser-based MCP clients to `OPTIONS` preflight and cross-origin access.
 - **Storage backends**: Uses Node's built-in SQLite (`node:sqlite`) on Node 22+ and automatically falls back to atomic JSON storage on Node 20. CI exercises both (`BROWSERUSABLE_STORE=json` on Node 20 and `sqlite` on Node 22).
 - **Supply-chain note**: Install from the repository with `npm ci` (never pipe unpinned remote scripts into `bash`). Packages and background processes persist only inside the active runtime environment/sandbox.

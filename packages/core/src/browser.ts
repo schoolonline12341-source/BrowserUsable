@@ -71,23 +71,40 @@ async function tryImportPlaywright(): Promise<{ mod: Record<string, unknown>; na
   return null;
 }
 
+export function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+export function isInsecureRemoteCdpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (isLoopbackHostname(u.hostname)) return false;
+    return u.protocol === 'ws:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export async function detectBrowser(
   explicitChromePath?: string,
   forceRefresh = false,
-  cdpUrl?: string
+  cdpUrl?: string,
+  options: { allowInsecureCdp?: boolean } = {}
 ): Promise<BrowserInfo> {
-  const cacheKey = `${explicitChromePath ?? ''}|${cdpUrl ?? ''}|${typeof WebSocket}`;
+  const allowInsecure = Boolean(options.allowInsecureCdp);
+  const cacheKey = `${explicitChromePath ?? ''}|${cdpUrl ?? ''}|${allowInsecure}`;
   if (cachedDetection && cachedDetectionKey === cacheKey && !forceRefresh) return cachedDetection;
 
   if (cdpUrl) {
     const safeCdpUrl = redactUrlSecrets(cdpUrl);
-    if (typeof WebSocket === 'undefined') {
+    if (isInsecureRemoteCdpUrl(cdpUrl) && !allowInsecure) {
       cachedDetectionKey = cacheKey;
       cachedDetection = {
         available: false,
         kind: 'cdp',
         cdpUrl: safeCdpUrl,
-        note: `BROWSERUSABLE_CDP_URL (${safeCdpUrl}) is configured, but global WebSocket is unavailable (requires Node.js >= 22, or NODE_OPTIONS=--experimental-websocket on Node 20.10+).`,
+        note: `Refusing insecure remote BROWSERUSABLE_CDP_URL (${safeCdpUrl}). Use wss:// or https://, or set BROWSERUSABLE_ALLOW_INSECURE_CDP=true for a trusted private network.`,
       };
       return cachedDetection;
     }
@@ -96,7 +113,7 @@ export async function detectBrowser(
       available: true,
       kind: 'cdp',
       cdpUrl: safeCdpUrl,
-      note: `Connected to raw CDP browser endpoint at ${safeCdpUrl} (zero Playwright dependency; read-only scrape only — interact uses virtual DOM).`,
+      note: `Connected to raw CDP browser endpoint at ${safeCdpUrl} (read-only scrape only; interact uses HTTP Virtual DOM).`,
     };
     return cachedDetection;
   }

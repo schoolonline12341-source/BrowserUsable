@@ -670,6 +670,8 @@ export interface ProteinInfo {
   url: string;
 }
 
+export type CdpInterceptMode = 'all' | 'document' | 'off';
+
 export interface BrowserUsableConfig {
   dataDir: string;
   allowPrivateNetwork: boolean;
@@ -682,6 +684,10 @@ export interface BrowserUsableConfig {
   perDomainDelayMs: number;
   chromePath?: string;
   cdpUrl?: string;
+  cdpHeaders?: Record<string, string>;
+  cdpInterceptMode?: CdpInterceptMode;
+  allowInsecureCdp?: boolean;
+  closeRemoteCdp?: boolean;
   enableScheduler: boolean;
   allowLocalFileParse: boolean;
   allowedFileRoot?: string;
@@ -710,6 +716,8 @@ export interface DoctorReport {
     kind?: 'playwright' | 'cdp' | 'chrome';
     executablePath?: string;
     cdpUrl?: string;
+    cdpInterceptMode?: CdpInterceptMode;
+    interactBackend: 'http-virtual-dom';
     note: string;
   };
   llm: { configured: boolean; provider?: string; model?: string; note: string };

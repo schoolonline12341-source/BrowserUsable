@@ -421,7 +421,9 @@ export class BrowserUsableEngine {
   }
 
   async doctor(): Promise<DoctorReport> {
-    const browser = await detectBrowser(this.config.chromePath, false, this.config.cdpUrl);
+    const browser = await detectBrowser(this.config.chromePath, false, this.config.cdpUrl, {
+      allowInsecureCdp: this.config.allowInsecureCdp,
+    });
     const llm = getLlmStatus(this.config);
     return {
       ok: true,
@@ -437,6 +439,8 @@ export class BrowserUsableEngine {
         kind: browser.kind,
         executablePath: browser.executablePath,
         cdpUrl: browser.cdpUrl ? redactUrlSecrets(browser.cdpUrl) : undefined,
+        cdpInterceptMode: this.config.cdpInterceptMode ?? 'all',
+        interactBackend: 'http-virtual-dom',
         note: browser.note,
       },
       llm,
