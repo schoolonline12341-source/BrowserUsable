@@ -41,6 +41,7 @@ export const SCRAPE_ACTION = z.object({
     'screenshot',
     'navigate',
     'submit',
+    'upload',
     'evaluate',
   ]),
   index: z
@@ -55,6 +56,7 @@ export const SCRAPE_ACTION = z.object({
   secretKey: z.string().optional().describe('Key from domain-scoped secrets vault for fill_secret.'),
   key: z.string().optional(),
   url: z.string().optional(),
+  files: z.array(z.string()).optional().describe('Paths within allowedFileRoot for upload action.'),
   milliseconds: z.number().optional(),
   direction: z.enum(['up', 'down']).optional(),
   script: z.string().optional(),

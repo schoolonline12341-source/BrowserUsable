@@ -7,7 +7,6 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import {
   BrowserUsableEngine,
-  summarizeCookieJar,
   VERSION,
   type BrowserUsableConfig,
   type CrawlProgressEvent,
@@ -16,6 +15,7 @@ import {
 } from '@browserusable/core';
 import { createMcpNodeHandler, getToolCatalog, type McpProfile } from '@browserusable/mcp';
 import { buildOpenApiSpec } from './openapi.js';
+import { registerSessionRoutes } from './routes/sessions.js';
 import { resolveWebDistDir, safeReadStatic } from './static.js';
 
 const scrapeSchema = z.object({
@@ -222,93 +222,8 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
 
   app.post('/api/v1/scrape', (c) => handleScrape(c as never));
 
-  // ---------------- INTERACT ----------------
-  const parseInteractBody = (
-    body: Record<string, unknown>,
-    overrideScrapeId?: string
-  ): Parameters<BrowserUsableEngine['interact']>[0] => ({
-    url: typeof body.url === 'string' ? body.url : undefined,
-    sessionId: overrideScrapeId ?? (typeof body.sessionId === 'string' ? body.sessionId : undefined),
-    backend:
-      body.backend === 'auto' || body.backend === 'virtual-dom' || body.backend === 'cdp'
-        ? body.backend
-        : undefined,
-    prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
-    code: typeof body.code === 'string' ? body.code : undefined,
-    actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
-    profile: typeof body.profile === 'string' && body.profile.trim() ? body.profile.trim() : undefined,
-    allowedDomains: Array.isArray(body.allowedDomains) ? body.allowedDomains.map(String) : undefined,
-    prohibitedDomains: Array.isArray(body.prohibitedDomains) ? body.prohibitedDomains.map(String) : undefined,
-    secrets: body.secrets && typeof body.secrets === 'object' ? (body.secrets as never) : undefined,
-    tabAction:
-      body.tabAction === 'list' ||
-      body.tabAction === 'new' ||
-      body.tabAction === 'switch' ||
-      body.tabAction === 'close'
-        ? body.tabAction
-        : undefined,
-    tabId: typeof body.tabId === 'string' ? body.tabId : undefined,
-    stateFormat:
-      body.stateFormat === 'ax' || body.stateFormat === 'markdown' || body.stateFormat === 'both'
-        ? body.stateFormat
-        : undefined,
-  });
-
-  const interactStatus = (res: { success: boolean; error?: string }): 200 | 400 | 429 => {
-    if (res.success) return 200;
-    if (/limit exceeded/i.test(res.error ?? '')) return 429;
-    return 400;
-  };
-
-  app.post('/api/v1/session', async (c) => {
-    const body = (await c.req.json()) as Record<string, unknown>;
-    const res = await engine.interact(parseInteractBody(body));
-    return c.json(res, interactStatus(res));
-  });
-
-  app.post('/api/v1/session/:sessionId', async (c) => {
-    const sessionId = c.req.param('sessionId');
-    const body = (await c.req.json()) as Record<string, unknown>;
-    const res = await engine.interact(parseInteractBody(body, sessionId));
-    return c.json(res, interactStatus(res));
-  });
-
-  app.get('/api/v1/session/:sessionId', (c) => {
-    const state = engine.getInteractState(c.req.param('sessionId'));
-    if (!state) return c.json({ success: false, error: 'Session not found' }, 404);
-    const { cookies, tabs, ...safeState } = state;
-    const safeTabs = tabs?.map(({ pendingFormValues: _pfv, ...t }) => t);
-    return c.json({
-      success: true,
-      session: {
-        ...safeState,
-        ...(safeTabs ? { tabs: safeTabs } : {}),
-        ...summarizeCookieJar(cookies),
-      },
-    });
-  });
-
-  app.delete('/api/v1/session/:sessionId', async (c) => {
-    const sessionId = c.req.param('sessionId');
-    const ok = await engine.stopInteractAsync(sessionId);
-    return c.json({ success: ok, sessionId });
-  });
-
-  // ---------------- BROWSER PROFILES ----------------
-  app.get('/api/v1/profiles', (c) =>
-    c.json({
-      success: true,
-      profiles: engine.listProfiles().map(({ cookies, ...rest }) => ({
-        ...rest,
-        ...summarizeCookieJar(cookies),
-      })),
-    })
-  );
-  app.delete('/api/v1/profiles/:name', (c) => {
-    const name = c.req.param('name');
-    const ok = engine.deleteProfile(name);
-    return c.json({ success: ok, name }, ok ? 200 : 404);
-  });
+  // ---------------- INTERACT & PROFILES ----------------
+  registerSessionRoutes(app, engine);
 
   // ---------------- BATCH SCRAPE ----------------
   app.post('/api/v1/batch', async (c) => {

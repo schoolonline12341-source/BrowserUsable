@@ -256,6 +256,10 @@ export class BrowserUsableEngine {
     return this.interactor.stopAsync(sessionId);
   }
 
+  listActiveCdpSessions() {
+    return this.interactor.listActiveCdpSessions();
+  }
+
   getInteractState(sessionId: string) {
     return this.interactor.getState(sessionId);
   }
@@ -446,6 +450,8 @@ export class BrowserUsableEngine {
         cdpInterceptMode: this.config.cdpInterceptMode ?? 'all',
         interactBackend:
           browser.available && browser.kind === 'cdp' ? 'cdp+http-virtual-dom' : 'http-virtual-dom',
+        activeCdpSessions: this.interactor.listActiveCdpSessions().length,
+        maxCdpSessions: this.config.maxCdpSessions ?? 4,
         note: browser.note,
       },
       llm,

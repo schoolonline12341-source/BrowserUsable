@@ -117,7 +117,7 @@ export class RawCdpClient {
               for (const fn of [...perSession]) fn(params);
             }
           }
-          if (this.sessionId && msg.sessionId && msg.sessionId !== this.sessionId) return;
+          if (msg.sessionId && msg.sessionId !== this.sessionId) return;
           const listeners = this.eventListeners.get(msg.method);
           if (listeners) {
             for (const fn of [...listeners]) fn(params);
@@ -402,10 +402,16 @@ export class RawCdpClient {
     });
   }
 
-  on(method: string, listener: (params: Record<string, unknown>) => void): void {
+  on(method: string, listener: (params: Record<string, unknown>) => void): () => void {
     const arr = this.eventListeners.get(method) ?? [];
     arr.push(listener);
     this.eventListeners.set(method, arr);
+    return () => {
+      const cur = this.eventListeners.get(method);
+      if (!cur) return;
+      const idx = cur.indexOf(listener);
+      if (idx !== -1) cur.splice(idx, 1);
+    };
   }
 
   onSession(
@@ -485,12 +491,22 @@ export class RawCdpClient {
   }
 
   async enableSsrfGuardForSession(
-    sessionId: string,
+    sessionId: string | false,
     allowPrivateNetwork = false,
     domainPolicy?: DomainPolicy,
     mode: CdpInterceptMode = 'all'
   ): Promise<() => void> {
-    return this.installFetchGuard(sessionId, allowPrivateNetwork, domainPolicy, mode);
+    return this.installFetchGuard(
+      sessionId === false ? undefined : sessionId,
+      allowPrivateNetwork,
+      domainPolicy,
+      mode
+    );
+  }
+
+  async disableSsrfGuard(sessionIdOverride: string | boolean = true): Promise<void> {
+    if (this.closed) return;
+    await this.send('Fetch.disable', {}, 3_000, sessionIdOverride).catch(() => undefined);
   }
 
   private async installFetchGuard(
@@ -500,7 +516,7 @@ export class RawCdpClient {
     mode: CdpInterceptMode
   ): Promise<() => void> {
     if (mode === 'off') return () => undefined;
-    const sendTarget: string | boolean = sessionId ?? true;
+    const sendTarget: string | boolean = sessionId ?? (this.sessionId ? true : false);
     const handler = (params: Record<string, unknown>) => {
       const requestId = typeof params.requestId === 'string' ? params.requestId : '';
       const req = params.request as { url?: string } | undefined;
@@ -535,10 +551,7 @@ export class RawCdpClient {
     };
     const unsubscribe = sessionId
       ? this.onSession(sessionId, 'Fetch.requestPaused', handler)
-      : (() => {
-          this.on('Fetch.requestPaused', handler);
-          return () => undefined;
-        })();
+      : this.on('Fetch.requestPaused', handler);
     const patterns =
       mode === 'document' ? [{ urlPattern: '*', resourceType: 'Document' }] : [{ urlPattern: '*' }];
     await this.send('Fetch.enable', { patterns }, 15_000, sendTarget);
@@ -551,6 +564,7 @@ export class RawCdpClient {
       this.send('Runtime.enable', {}, 15_000, sessionIdOverride),
       this.send('DOM.enable', {}, 15_000, sessionIdOverride),
       this.send('Accessibility.enable', {}, 15_000, sessionIdOverride),
+      this.send('Network.enable', {}, 15_000, sessionIdOverride),
     ]);
   }
 

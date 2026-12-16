@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { buildIndexedState, diffIndexedStates, type IndexedElement, type IndexedPageState } from './ax.js';
 import { detectBrowser } from './browser.js';
-import { CdpInteractManager } from './cdp-interact.js';
+import { CdpInteractManager, type CdpSessionSummary } from './cdp-interact.js';
 import { normalizeCookieJar } from './cookies.js';
 import {
   assertUrlAllowedByPolicy,
@@ -929,6 +929,10 @@ export class InteractService {
 
   async closeAll(): Promise<void> {
     await this.cdpManager.closeAll();
+  }
+
+  listActiveCdpSessions(): CdpSessionSummary[] {
+    return this.cdpManager.listSessions();
   }
 
   getState(sessionId: string): InteractSessionState | null {

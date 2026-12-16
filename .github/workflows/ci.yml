@@ -40,3 +40,22 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: npm run test:python
+
+  chrome-e2e:
+    name: Real Chromium E2E (Node 22 + SQLite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install Chromium
+        run: sudo apt-get update && sudo apt-get install -y chromium || sudo apt-get install -y chromium-browser
+      - name: Run Real Chromium E2E
+        run: npx vitest run tests/e2e/chrome-e2e.test.ts
+        env:
+          RUN_CHROME_E2E: '1'
+          BROWSERUSABLE_STORE: sqlite

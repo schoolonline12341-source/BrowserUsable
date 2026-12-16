@@ -559,4 +559,352 @@ describe('CdpInteractSession & InteractService CDP backend', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('supports OOPIF auto-attach with child Fetch guard, iframe-origin fill_secret, JS dialog auto-dismiss, cookies, jailed upload, backendDOMNodeId, and GET /api/v1/sessions', async () => {
+    resetMock();
+    const oopifWss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/devtools/browser' });
+    await new Promise<void>((r) => oopifWss.once('listening', r));
+    const oopifUrl = `ws://127.0.0.1:${(oopifWss.address() as { port: number }).port}/devtools/browser`;
+    const oopifCmds: RecordedCmd[] = [];
+    const iframeClicks: RecordedCmd[] = [];
+    let importedCookies: unknown[] = [];
+    let uploadedFiles: string[] = [];
+    let activeSock: WebSocket | null = null;
+
+    oopifWss.on('connection', (sock) => {
+      activeSock = sock;
+      sock.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as RecordedCmd;
+        oopifCmds.push(msg);
+        let result: Record<string, unknown> = {};
+        if (msg.method === 'Target.createTarget') {
+          result = { targetId: 'T-PARENT' };
+        } else if (msg.method === 'Target.attachToTarget') {
+          result = { sessionId: 'SID-PARENT' };
+        } else if (msg.method === 'Target.setAutoAttach') {
+          // Immediately simulate attached cross-origin payment iframe
+          setTimeout(() => {
+            sock.send(
+              JSON.stringify({
+                sessionId: 'SID-PARENT',
+                method: 'Target.attachedToTarget',
+                params: {
+                  sessionId: 'SID-IFRAME-1',
+                  targetInfo: {
+                    type: 'iframe',
+                    targetId: 'T-IFRAME-1',
+                    url: 'https://payments.example.org/embed',
+                  },
+                },
+              })
+            );
+          }, 10);
+        } else if (msg.method === 'DOM.describeNode') {
+          result = { node: { backendNodeId: msg.sessionId === 'SID-IFRAME-1' ? 901 : 501 } };
+        } else if (msg.method === 'DOM.getBoxModel') {
+          result = {
+            model: {
+              content:
+                msg.params?.backendNodeId === 901
+                  ? [10, 20, 110, 20, 110, 60, 10, 60]
+                  : [100, 100, 200, 100, 200, 140, 100, 140],
+            },
+          };
+        } else if (msg.method === 'DOM.setFileInputFiles') {
+          uploadedFiles = (msg.params?.files as string[]) ?? [];
+        } else if (msg.method === 'Input.dispatchMouseEvent' && msg.sessionId === 'SID-IFRAME-1') {
+          if (msg.params?.type === 'mousePressed') iframeClicks.push(msg);
+        } else if (msg.method === 'Network.getAllCookies') {
+          result = {
+            cookies: [
+              {
+                name: 'sid',
+                value: 'SUPER_COOKIE_SECRET',
+                domain: '.app.example.com',
+                path: '/',
+                httpOnly: true,
+                secure: true,
+              },
+            ],
+          };
+        } else if (msg.method === 'Storage.setCookies') {
+          importedCookies = (msg.params?.cookies as unknown[]) ?? [];
+        } else if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params?.expression ?? '');
+          const isIframe = msg.sessionId === 'SID-IFRAME-1';
+          if (expr === 'location.href') {
+            result = {
+              result: {
+                value: isIframe ? 'https://payments.example.org/embed' : 'https://app.example.com/checkout',
+              },
+            };
+          } else if (expr.includes('ready: document.readyState')) {
+            result = {
+              result: { value: { href: 'https://app.example.com/checkout', ready: 'complete' } },
+            };
+          } else if (expr.includes('const MAX = 150;')) {
+            result = {
+              result: {
+                value: isIframe
+                  ? {
+                      url: 'https://payments.example.org/embed',
+                      title: 'Pay',
+                      headings: [],
+                      contextText: '',
+                      elements: [
+                        {
+                          index: 1,
+                          role: 'button',
+                          tag: 'button',
+                          text: 'Pay Now',
+                          selector: '[data-bu-ref="1"]',
+                        },
+                      ],
+                      forms: [],
+                      truncated: false,
+                    }
+                  : {
+                      url: 'https://app.example.com/checkout',
+                      title: 'Checkout',
+                      headings: ['Checkout'],
+                      contextText: 'Order summary',
+                      elements: [
+                        {
+                          index: 1,
+                          role: 'textbox',
+                          tag: 'input',
+                          text: 'Receipt',
+                          selector: '[data-bu-ref="1"]',
+                          type: 'file',
+                        },
+                      ],
+                      forms: [],
+                      truncated: false,
+                    },
+              },
+            };
+          } else if (expr.includes('targetSel')) {
+            result = { result: { objectId: 'OBJ-1' } };
+          } else {
+            result = { result: { value: null } };
+          }
+        }
+        sock.send(JSON.stringify({ id: msg.id, result }));
+      });
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-oopif-'));
+    const uploadRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-upload-'));
+    const okFile = path.join(uploadRoot, 'receipt.txt');
+    fs.writeFileSync(okFile, 'ok');
+    const engine = await BrowserUsableEngine.create({
+      dataDir: dir,
+      cdpUrl: oopifUrl,
+      allowPrivateNetwork: true,
+      allowLocalFileParse: true,
+      allowedFileRoot: uploadRoot,
+      allowCookieExport: false,
+      enableScheduler: false,
+    });
+    const app = createApiApp({ engine });
+    try {
+      const s1 = await engine.interact({
+        backend: 'cdp',
+        url: 'https://app.example.com/checkout',
+        prohibitedDomains: ['evil.example.net'],
+      });
+      expect(s1.success).toBe(true);
+      await new Promise((r) => setTimeout(r, 80));
+
+      // Trigger JS dialog on parent tab — must auto-dismiss without deadlocking
+      activeSock?.send(
+        JSON.stringify({
+          sessionId: 'SID-PARENT',
+          method: 'Page.javascriptDialogOpening',
+          params: { type: 'alert', message: 'Popup text!' },
+        })
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(
+        oopifCmds.some(
+          (c) =>
+            c.method === 'Page.handleJavaScriptDialog' &&
+            c.sessionId === 'SID-PARENT' &&
+            c.params?.accept === false
+        )
+      ).toBe(true);
+
+      // Child iframe must have its own Fetch.enable SSRF guard
+      expect(oopifCmds.some((c) => c.method === 'Fetch.enable' && c.sessionId === 'SID-IFRAME-1')).toBe(true);
+
+      // Snapshot merges parent [1] + OOPIF [2]; dialog warning surfaced
+      const snap = await engine.interact({
+        sessionId: s1.sessionId,
+        cookieAction: 'summary',
+      });
+      expect(snap.success).toBe(true);
+      expect(snap.warnings?.some((w) => w.includes('Popup text!'))).toBe(true);
+      expect(snap.output).toContain('[iframe:https://payments.example.org] Pay Now');
+      // Cookie summary returns metadata only (no SUPER_COOKIE_SECRET)
+      expect(snap.cookieSummary?.[0]?.name).toBe('sid');
+      expect(JSON.stringify(snap)).not.toContain('SUPER_COOKIE_SECRET');
+
+      // Clicking iframe button [2] dispatches directly to SID-IFRAME-1 using DOM.getBoxModel center (60, 40)
+      const clickIframe = await engine.interact({
+        sessionId: s1.sessionId,
+        actions: [{ type: 'click', index: 2 }],
+      });
+      expect(clickIframe.success).toBe(true);
+      expect(iframeClicks).toHaveLength(1);
+      expect(iframeClicks[0]?.params?.x).toBe(60);
+      expect(iframeClicks[0]?.params?.y).toBe(40);
+
+      // fill_secret on iframe [2] MUST refuse parent-scoped secret
+      const crossOriginSecret = await engine.interact({
+        sessionId: s1.sessionId,
+        secrets: { 'https://app.example.com': { card: '4111_PARENT_ONLY' } },
+        actions: [{ type: 'fill_secret', index: 2, secretKey: 'card' }],
+      });
+      expect(crossOriginSecret.success).toBe(false);
+      expect(crossOriginSecret.error).toMatch(/not allowed for https:\/\/payments\.example\.org/i);
+
+      // Cookie export refused when allowCookieExport=false
+      const badExport = await engine.interact({
+        sessionId: s1.sessionId,
+        cookieAction: 'export',
+        includeCookieValues: true,
+      });
+      expect(badExport.success).toBe(false);
+      expect(badExport.error).toMatch(/BROWSERUSABLE_ALLOW_COOKIE_EXPORT/i);
+
+      // Cookie import filters out prohibited domain
+      const imp = await engine.interact({
+        sessionId: s1.sessionId,
+        cookieAction: 'import',
+        cookiesToImport: [
+          { name: 'ok', value: '1', domain: 'app.example.com' },
+          { name: 'bad', value: '2', domain: 'evil.example.net' },
+        ],
+      });
+      expect(imp.success).toBe(true);
+      expect(importedCookies).toHaveLength(1);
+      expect(imp.actionsExecuted.some((a) => a.includes('1 imported, 1 rejected'))).toBe(true);
+
+      // Upload jailed to allowedFileRoot rejects traversal, accepts valid file
+      const badUpload = await engine.interact({
+        sessionId: s1.sessionId,
+        actions: [{ type: 'upload', index: 1, files: ['../etc/passwd'] }],
+      });
+      expect(badUpload.success).toBe(false);
+      const okUpload = await engine.interact({
+        sessionId: s1.sessionId,
+        actions: [{ type: 'upload', index: 1, files: ['receipt.txt'] }],
+      });
+      expect(okUpload.success).toBe(true);
+      expect(uploadedFiles).toEqual([fs.realpathSync(okFile)]);
+
+      // Observability endpoint GET /api/v1/sessions & doctor counts
+      const listRes = await app.request('/api/v1/sessions');
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        count: number;
+        sessions: Array<{ sessionId: string; tabCount: number; expiresInMs: number }>;
+      };
+      expect(listJson.count).toBe(1);
+      expect(listJson.sessions[0]?.sessionId).toBe(s1.sessionId);
+      expect(listJson.sessions[0]?.expiresInMs).toBeGreaterThan(0);
+      const doc = await engine.doctor();
+      expect(doc.browser.activeCdpSessions).toBe(1);
+
+      // Detach iframe target cleans up refs cleanly
+      activeSock?.send(
+        JSON.stringify({
+          sessionId: 'SID-PARENT',
+          method: 'Target.detachedFromTarget',
+          params: { sessionId: 'SID-IFRAME-1' },
+        })
+      );
+      await new Promise((r) => setTimeout(r, 40));
+    } finally {
+      await engine.closeAsync();
+      await new Promise<void>((r) => oopifWss.close(() => r()));
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(uploadRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back cleanly to single-page mode on /devtools/page/... endpoints without closing the external tab', async () => {
+    const pageWss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/devtools/page/PAGE1' });
+    await new Promise<void>((r) => pageWss.once('listening', r));
+    const pageUrl = `ws://127.0.0.1:${(pageWss.address() as { port: number }).port}/devtools/page/PAGE1`;
+    const pageCmds: RecordedCmd[] = [];
+
+    pageWss.on('connection', (sock) => {
+      sock.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as RecordedCmd;
+        pageCmds.push(msg);
+        let result: Record<string, unknown> = {};
+        if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params?.expression ?? '');
+          if (expr === 'location.href') result = { result: { value: 'https://single.example.com/' } };
+          else if (expr.includes('ready: document.readyState')) {
+            result = { result: { value: { href: 'https://single.example.com/', ready: 'complete' } } };
+          } else if (expr.includes('const MAX = 150;')) {
+            result = {
+              result: {
+                value: {
+                  url: 'https://single.example.com/',
+                  title: 'Single Tab',
+                  headings: [],
+                  contextText: 'Single',
+                  elements: [],
+                  forms: [],
+                  truncated: false,
+                },
+              },
+            };
+          }
+        }
+        sock.send(JSON.stringify({ id: msg.id, result }));
+      });
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdpi-single-'));
+    const engine = await BrowserUsableEngine.create({
+      dataDir: dir,
+      cdpUrl: pageUrl,
+      allowPrivateNetwork: true,
+      enableScheduler: false,
+    });
+    const app = createApiApp({ engine });
+    try {
+      const s1 = await engine.interact({ backend: 'cdp', url: 'https://single.example.com/' });
+      expect(s1.success).toBe(true);
+      expect(pageCmds.some((c) => c.method === 'Target.createTarget')).toBe(false);
+      expect(pageCmds.every((c) => c.sessionId === undefined)).toBe(true);
+
+      const newTabRes = await app.request(`/api/v1/session/${s1.sessionId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tabAction: 'new', url: 'https://second.example.com/' }),
+      });
+      expect(newTabRes.status).toBe(400);
+      const newTabJson = (await newTabRes.json()) as { error: string };
+      expect(newTabJson.error).toMatch(/page-scoped/i);
+
+      const listJson = (await (await app.request('/api/v1/sessions')).json()) as {
+        sessions: Array<{ singlePageMode: boolean }>;
+      };
+      expect(listJson.sessions[0]?.singlePageMode).toBe(true);
+
+      await engine.stopInteractAsync(s1.sessionId);
+      expect(pageCmds.some((c) => c.method === 'Fetch.disable')).toBe(true);
+      expect(pageCmds.some((c) => c.method === 'Target.closeTarget')).toBe(false);
+      expect(pageCmds.some((c) => c.method === 'Browser.close')).toBe(false);
+    } finally {
+      await engine.closeAsync();
+      await new Promise<void>((r) => pageWss.close(() => r()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

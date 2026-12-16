@@ -34,6 +34,7 @@ export interface ScrapeAction {
     | 'screenshot'
     | 'navigate'
     | 'submit'
+    | 'upload'
     | 'evaluate';
   index?: number;
   selector?: string;
@@ -42,6 +43,7 @@ export interface ScrapeAction {
   secretKey?: string;
   key?: string;
   url?: string;
+  files?: string[];
   milliseconds?: number;
   direction?: 'up' | 'down';
   script?: string;
@@ -417,6 +419,28 @@ export interface ActionTraceEntry {
   summary: string;
 }
 
+export interface CdpCookieParam {
+  name: string;
+  value: string;
+  domain?: string;
+  url?: string;
+  path?: string;
+  secure?: boolean;
+  httpOnly?: boolean;
+  sameSite?: 'Strict' | 'Lax' | 'None';
+  expires?: number;
+}
+
+export interface CdpCookieSummary {
+  name: string;
+  domain: string;
+  path: string;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite?: string;
+  expires?: number;
+}
+
 export interface InteractRequest {
   url?: string;
   sessionId?: string;
@@ -433,6 +457,9 @@ export interface InteractRequest {
   tabAction?: 'list' | 'new' | 'switch' | 'close';
   tabId?: string;
   stateFormat?: 'ax' | 'markdown' | 'both';
+  cookieAction?: 'summary' | 'import' | 'export';
+  cookiesToImport?: CdpCookieParam[];
+  includeCookieValues?: boolean;
 }
 
 export interface InteractSessionState {
@@ -510,6 +537,8 @@ export interface InteractResult {
     formIndex?: number;
   }>;
   screenshot?: string;
+  cookieSummary?: CdpCookieSummary[];
+  exportedCookies?: CdpCookieParam[];
   actionsExecuted: string[];
   warnings?: string[];
   error?: string;
@@ -693,6 +722,7 @@ export interface BrowserUsableConfig {
   allowInsecureCdp?: boolean;
   closeRemoteCdp?: boolean;
   allowCdpEval?: boolean;
+  allowCookieExport?: boolean;
   maxCdpSessions?: number;
   maxCdpTabsPerSession?: number;
   enableScheduler: boolean;
@@ -725,6 +755,8 @@ export interface DoctorReport {
     cdpUrl?: string;
     cdpInterceptMode?: CdpInterceptMode;
     interactBackend: 'http-virtual-dom' | 'cdp+http-virtual-dom';
+    activeCdpSessions?: number;
+    maxCdpSessions?: number;
     note: string;
   };
   llm: { configured: boolean; provider?: string; model?: string; note: string };

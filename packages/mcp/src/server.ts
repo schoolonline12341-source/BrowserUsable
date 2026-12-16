@@ -523,6 +523,13 @@ export function createBrowserUsableMcpServer(
             .describe(
               'Session backend: "virtual-dom" (default), "auto" (uses CDP when BROWSERUSABLE_CDP_URL is configured), or "cdp" (requires BROWSERUSABLE_CDP_URL; errors loudly if unavailable).'
             ),
+          cookieAction: z
+            .enum(['summary', 'import', 'export'])
+            .optional()
+            .describe(
+              'Optional remote CDP cookie operation: "summary" (metadata only), "import" (filtered by domain policy), or "export" (requires BROWSERUSABLE_ALLOW_COOKIE_EXPORT=true and includeCookieValues=true).'
+            ),
+          includeCookieValues: z.boolean().optional(),
           code: z.string().optional(),
         },
         annotations: { readOnlyHint: false, openWorldHint: true },
