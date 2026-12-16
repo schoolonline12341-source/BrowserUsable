@@ -252,6 +252,10 @@ export class BrowserUsableEngine {
     return this.interactor.stop(sessionId);
   }
 
+  stopInteractAsync(sessionId: string): Promise<boolean> {
+    return this.interactor.stopAsync(sessionId);
+  }
+
   getInteractState(sessionId: string) {
     return this.interactor.getState(sessionId);
   }
@@ -440,7 +444,8 @@ export class BrowserUsableEngine {
         executablePath: browser.executablePath,
         cdpUrl: browser.cdpUrl ? redactUrlSecrets(browser.cdpUrl) : undefined,
         cdpInterceptMode: this.config.cdpInterceptMode ?? 'all',
-        interactBackend: 'http-virtual-dom',
+        interactBackend:
+          browser.available && browser.kind === 'cdp' ? 'cdp+http-virtual-dom' : 'http-virtual-dom',
         note: browser.note,
       },
       llm,
@@ -456,6 +461,13 @@ export class BrowserUsableEngine {
 
   close(): void {
     this.monitors.stopScheduler();
+    void this.interactor.closeAll();
+    this.store.close();
+  }
+
+  async closeAsync(): Promise<void> {
+    this.monitors.stopScheduler();
+    await this.interactor.closeAll();
     this.store.close();
   }
 }

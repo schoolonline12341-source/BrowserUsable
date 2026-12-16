@@ -5,7 +5,15 @@ BrowserUsable's raw CDP client (`packages/core/src/cdp.ts`) works on **both Node
 - **Node 22+**: uses native global `WebSocket` automatically (falls back to `ws` when `BROWSERUSABLE_CDP_HEADERS` is set, since standard `WebSocket` does not accept custom handshake headers).
 - **Node 20**: falls back automatically to the `ws` dependency bundled with `@browserusable/core`.
 
-> **Scope note**: `BROWSERUSABLE_CDP_URL` currently accelerates **read-only `scrape`** (JS-rendered HTML and screenshots). Multi-tab `interact` sessions always use the built-in zero-dependency HTTP Virtual DOM (`interactBackend: "http-virtual-dom"` in `GET /api/v1/doctor`).
+> **Scope note**: `BROWSERUSABLE_CDP_URL` supports both **read-only `scrape`** (JS-rendered HTML and screenshots) and **opt-in persistent interactive CDP sessions** (`backend: "cdp"` or `backend: "auto"` on `InteractService`, REST `/api/v1/session`, MCP `browserusable_interact`, and the Web Playground selector). The default `backend: "virtual-dom"` remains unchanged for zero-dependency operation. `GET /api/v1/doctor` reports `interactBackend: "cdp+http-virtual-dom"` when a valid CDP endpoint is configured (otherwise `"http-virtual-dom"`).
+
+## Interactive CDP Sessions (`backend: "cdp"` / `"auto"`)
+
+- **One persistent WebSocket per session**: serialized via a per-session async mutex so concurrent actions never scramble element refs (`data-bu-ref`).
+- **Multi-tab support**: `tabAction: "new" | "switch" | "close" | "list"` maps 1:1 to `Target.createTarget`, `Target.attachToTarget({ flatten: true })`, and `Target.closeTarget`, with per-tab `Fetch.enable` SSRF/domain-policy interception respecting `BROWSERUSABLE_CDP_INTERCEPT`.
+- **Real DOM & input dispatch**: snapshots visible interactive elements across document + open Shadow DOM (masking password values strictly as `[masked]`), dispatches `Input.dispatchMouseEvent`, `Input.insertText`, `Input.dispatchKeyEvent`, `Page.getNavigationHistory`, and `Page.captureScreenshot`.
+- **Secret safety**: `fill_secret` checks origin stability since the last snapshot, resolves strictly via `resolveScopedSecret()` against live `location.href`, and sends plaintext only via `Input.insertText` (never persisted or written to `actionLog` or snapshots).
+- **Lifecycle & limits**: idle sessions automatically detach and close created targets after **10 minutes** (without calling `Browser.close` unless `BROWSERUSABLE_CDP_CLOSE_REMOTE=true`). Remote cookies live inside the remote browser context (not BrowserUsable's local `cookies.ts` jar). Cross-origin iframes (OOPIFs) are outside the current main-frame + open Shadow DOM scope.
 
 ---
 

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { buildIndexedState, diffIndexedStates, type IndexedElement, type IndexedPageState } from './ax.js';
+import { detectBrowser } from './browser.js';
+import { CdpInteractManager } from './cdp-interact.js';
 import { normalizeCookieJar } from './cookies.js';
 import {
   assertUrlAllowedByPolicy,
@@ -51,12 +53,16 @@ const SECRET_TOKEN_RE = /<secret:([a-zA-Z0-9_.-]+)>/g;
 
 export class InteractService {
   private sessions = new Map<string, LiveVirtualSession>();
+  private readonly cdpManager: CdpInteractManager;
 
   constructor(
     private readonly config: BrowserUsableConfig,
     private readonly fetcher: SmartFetcher,
-    private readonly store: BrowserUsableStore
-  ) {}
+    private readonly store: BrowserUsableStore,
+    cdpManager?: CdpInteractManager
+  ) {
+    this.cdpManager = cdpManager ?? new CdpInteractManager(config, store);
+  }
 
   private persistSession(session: LiveVirtualSession): void {
     const activeTab = session.tabs.get(session.activeTabId);
@@ -282,6 +288,29 @@ export class InteractService {
 
   async interact(req: InteractRequest): Promise<InteractResult> {
     let sessionId = req.sessionId;
+    if (sessionId && this.cdpManager.hasSession(sessionId)) {
+      return this.cdpManager.interact(req);
+    }
+    const requestedBackend = req.backend ?? 'virtual-dom';
+    if (!sessionId || (!this.sessions.has(sessionId) && !this.store.getSession(sessionId))) {
+      if (requestedBackend === 'cdp') {
+        return this.cdpManager.interact(req);
+      }
+      if (requestedBackend === 'auto' && this.config.cdpUrl) {
+        const info = await detectBrowser(this.config.chromePath, false, this.config.cdpUrl, {
+          allowInsecureCdp: this.config.allowInsecureCdp,
+        });
+        if (info.available && info.kind === 'cdp') {
+          return this.cdpManager.interact(req);
+        }
+      }
+    } else {
+      const saved = this.store.getSession(sessionId);
+      if (saved?.mode === 'cdp' || (requestedBackend === 'cdp' && !this.sessions.has(sessionId))) {
+        return this.cdpManager.interact(req);
+      }
+    }
+
     let session = sessionId ? this.sessions.get(sessionId) : undefined;
     const vault = req.secrets;
     const warnings: string[] = [];
@@ -882,10 +911,24 @@ export class InteractService {
   }
 
   stop(sessionId: string): boolean {
-    const existed = this.sessions.has(sessionId) || Boolean(this.store.getSession(sessionId));
+    const hadCdp = this.cdpManager.hasSession(sessionId);
+    const existed = hadCdp || this.sessions.has(sessionId) || Boolean(this.store.getSession(sessionId));
+    if (hadCdp) void this.cdpManager.deleteSession(sessionId);
     this.sessions.delete(sessionId);
     this.store.deleteSession(sessionId);
     return existed;
+  }
+
+  async stopAsync(sessionId: string): Promise<boolean> {
+    const hadCdp = await this.cdpManager.deleteSession(sessionId);
+    const existed = hadCdp || this.sessions.has(sessionId) || Boolean(this.store.getSession(sessionId));
+    this.sessions.delete(sessionId);
+    this.store.deleteSession(sessionId);
+    return existed;
+  }
+
+  async closeAll(): Promise<void> {
+    await this.cdpManager.closeAll();
   }
 
   getState(sessionId: string): InteractSessionState | null {

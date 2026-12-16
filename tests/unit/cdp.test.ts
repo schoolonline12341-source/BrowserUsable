@@ -91,7 +91,7 @@ describe('Remote CDP upgrade (Node 20/22, redaction, tunnels, interception, warn
 
       const doc = await engine.doctor();
       expect(doc.browser.cdpUrl).not.toContain('TOPSECRET_999');
-      expect(doc.browser.interactBackend).toBe('http-virtual-dom');
+      expect(doc.browser.interactBackend).toBe('cdp+http-virtual-dom');
       expect(doc.browser.cdpInterceptMode).toBe('document');
       expect(JSON.stringify(doc)).not.toContain('S123');
 

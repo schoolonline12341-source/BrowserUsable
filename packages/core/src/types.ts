@@ -27,7 +27,10 @@ export interface ScrapeAction {
     | 'fill'
     | 'fill_secret'
     | 'press'
+    | 'select'
     | 'scroll'
+    | 'back'
+    | 'forward'
     | 'screenshot'
     | 'navigate'
     | 'submit'
@@ -417,6 +420,7 @@ export interface ActionTraceEntry {
 export interface InteractRequest {
   url?: string;
   sessionId?: string;
+  backend?: 'auto' | 'virtual-dom' | 'cdp';
   prompt?: string;
   code?: string;
   actions?: ScrapeAction[];
@@ -717,7 +721,7 @@ export interface DoctorReport {
     executablePath?: string;
     cdpUrl?: string;
     cdpInterceptMode?: CdpInterceptMode;
-    interactBackend: 'http-virtual-dom';
+    interactBackend: 'http-virtual-dom' | 'cdp+http-virtual-dom';
     note: string;
   };
   llm: { configured: boolean; provider?: string; model?: string; note: string };

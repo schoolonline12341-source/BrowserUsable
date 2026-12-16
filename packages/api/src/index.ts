@@ -229,6 +229,10 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
   ): Parameters<BrowserUsableEngine['interact']>[0] => ({
     url: typeof body.url === 'string' ? body.url : undefined,
     sessionId: overrideScrapeId ?? (typeof body.sessionId === 'string' ? body.sessionId : undefined),
+    backend:
+      body.backend === 'auto' || body.backend === 'virtual-dom' || body.backend === 'cdp'
+        ? body.backend
+        : undefined,
     prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
     code: typeof body.code === 'string' ? body.code : undefined,
     actions: Array.isArray(body.actions) ? (body.actions as never) : undefined,
@@ -278,9 +282,9 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     });
   });
 
-  app.delete('/api/v1/session/:sessionId', (c) => {
+  app.delete('/api/v1/session/:sessionId', async (c) => {
     const sessionId = c.req.param('sessionId');
-    const ok = engine.stopInteract(sessionId);
+    const ok = await engine.stopInteractAsync(sessionId);
     return c.json({ success: ok, sessionId });
   });
 

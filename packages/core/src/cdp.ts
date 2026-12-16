@@ -45,6 +45,8 @@ export interface CdpConnectOptions {
   allowInsecure?: boolean;
   isRemote?: boolean;
   closeRemote?: boolean;
+  /** When false, leave browser-root WS at the browser target so callers manage their own multi-tab targets. */
+  autoCreateTarget?: boolean;
 }
 
 async function openCdpSocket(wsUrl: string, headers?: Record<string, string>): Promise<CdpSocketLike> {
@@ -66,11 +68,13 @@ export class RawCdpClient {
   private nextId = 1;
   private pending = new Map<number, PendingCommand>();
   private eventListeners = new Map<string, Array<(params: Record<string, unknown>) => void>>();
+  private sessionListeners = new Map<string, Map<string, Array<(params: Record<string, unknown>) => void>>>();
   private closed = false;
   private proc: ChildProcess | null = null;
   private userDataDir: string | null = null;
   private sessionId: string | null = null;
   private createdTargetId: string | null = null;
+  private browserRoot = false;
   private isRemote = false;
   private closeRemote = false;
 
@@ -106,11 +110,17 @@ export class RawCdpClient {
             else p.resolve(msg.result ?? {});
           }
         } else if (typeof msg.method === 'string') {
+          const params = msg.params ?? {};
+          if (msg.sessionId) {
+            const perSession = this.sessionListeners.get(msg.sessionId)?.get(msg.method);
+            if (perSession) {
+              for (const fn of [...perSession]) fn(params);
+            }
+          }
           if (this.sessionId && msg.sessionId && msg.sessionId !== this.sessionId) return;
           const listeners = this.eventListeners.get(msg.method);
           if (listeners) {
-            const params = msg.params ?? {};
-            for (const fn of listeners) fn(params);
+            for (const fn of [...listeners]) fn(params);
           }
         }
       } catch {
@@ -209,27 +219,33 @@ export class RawCdpClient {
       pathname = '';
     }
     if (pathname.includes('/devtools/browser')) {
-      try {
-        const created = await client.send('Target.createTarget', { url: 'about:blank' }, timeoutMs, false);
-        const targetId = typeof created.targetId === 'string' ? created.targetId : '';
-        if (targetId) {
-          client.createdTargetId = targetId;
-          const attached = await client.send(
-            'Target.attachToTarget',
-            { targetId, flatten: true },
-            timeoutMs,
-            false
-          );
-          if (typeof attached.sessionId === 'string' && attached.sessionId) {
-            client.sessionId = attached.sessionId;
+      client.browserRoot = true;
+      if (options.autoCreateTarget !== false) {
+        try {
+          const targetId = await client.createTarget('about:blank', timeoutMs);
+          if (targetId) {
+            client.createdTargetId = targetId;
+            client.sessionId = await client.attachTarget(targetId, timeoutMs);
           }
+        } catch (err) {
+          await client.close();
+          throw err;
         }
-      } catch (err) {
-        await client.close();
-        throw err;
       }
     }
     return client;
+  }
+
+  isBrowserRoot(): boolean {
+    return this.browserRoot;
+  }
+
+  getDefaultSessionId(): string | null {
+    return this.sessionId;
+  }
+
+  getIsClosed(): boolean {
+    return this.closed;
   }
 
   /** Connects to a CDP HTTP(S) base URL or direct ws:// / wss:// URL */
@@ -366,12 +382,16 @@ export class RawCdpClient {
     method: string,
     params: Record<string, unknown> = {},
     timeoutMs = 15_000,
-    useSession = true
+    sessionIdOverride: string | boolean = true
   ): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new Error('CDP client is closed'));
     const id = this.nextId++;
     const payload: Record<string, unknown> = { id, method, params };
-    if (useSession && this.sessionId) payload.sessionId = this.sessionId;
+    if (typeof sessionIdOverride === 'string') {
+      payload.sessionId = sessionIdOverride;
+    } else if (sessionIdOverride && this.sessionId) {
+      payload.sessionId = this.sessionId;
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -388,6 +408,56 @@ export class RawCdpClient {
     this.eventListeners.set(method, arr);
   }
 
+  onSession(
+    sessionId: string,
+    method: string,
+    listener: (params: Record<string, unknown>) => void
+  ): () => void {
+    let byMethod = this.sessionListeners.get(sessionId);
+    if (!byMethod) {
+      byMethod = new Map();
+      this.sessionListeners.set(sessionId, byMethod);
+    }
+    const arr = byMethod.get(method) ?? [];
+    arr.push(listener);
+    byMethod.set(method, arr);
+    return () => {
+      const cur = byMethod?.get(method);
+      if (!cur) return;
+      const idx = cur.indexOf(listener);
+      if (idx !== -1) cur.splice(idx, 1);
+    };
+  }
+
+  removeSessionListeners(sessionId: string): void {
+    this.sessionListeners.delete(sessionId);
+  }
+
+  async createTarget(url = 'about:blank', timeoutMs = 15_000): Promise<string> {
+    const created = await this.send('Target.createTarget', { url }, timeoutMs, false);
+    const targetId = typeof created.targetId === 'string' ? created.targetId : '';
+    if (!targetId) throw new Error('CDP Target.createTarget did not return a targetId');
+    return targetId;
+  }
+
+  async attachTarget(targetId: string, timeoutMs = 15_000): Promise<string> {
+    const attached = await this.send('Target.attachToTarget', { targetId, flatten: true }, timeoutMs, false);
+    const sid = typeof attached.sessionId === 'string' ? attached.sessionId : '';
+    if (!sid) throw new Error(`CDP Target.attachToTarget did not return a sessionId for ${targetId}`);
+    return sid;
+  }
+
+  async detachSession(sessionId: string, timeoutMs = 5_000): Promise<void> {
+    this.removeSessionListeners(sessionId);
+    if (this.closed) return;
+    await this.send('Target.detachFromTarget', { sessionId }, timeoutMs, false).catch(() => undefined);
+  }
+
+  async closeTarget(targetId: string, timeoutMs = 5_000): Promise<void> {
+    if (this.closed) return;
+    await this.send('Target.closeTarget', { targetId }, timeoutMs, false).catch(() => undefined);
+  }
+
   /**
    * Enables CDP Fetch interception to block SSRF redirects/subrequests and domain-policy violations.
    * - `all`: intercepts every HTTP(S) request (default for local Chrome & untrusted targets).
@@ -399,16 +469,35 @@ export class RawCdpClient {
     domainPolicy?: DomainPolicy,
     mode: CdpInterceptMode = 'all'
   ): Promise<void> {
-    if (mode === 'off') return;
+    await this.installFetchGuard(undefined, allowPrivateNetwork, domainPolicy, mode);
+  }
+
+  async enableSsrfGuardForSession(
+    sessionId: string,
+    allowPrivateNetwork = false,
+    domainPolicy?: DomainPolicy,
+    mode: CdpInterceptMode = 'all'
+  ): Promise<() => void> {
+    return this.installFetchGuard(sessionId, allowPrivateNetwork, domainPolicy, mode);
+  }
+
+  private async installFetchGuard(
+    sessionId: string | undefined,
+    allowPrivateNetwork: boolean,
+    domainPolicy: DomainPolicy | undefined,
+    mode: CdpInterceptMode
+  ): Promise<() => void> {
+    if (mode === 'off') return () => undefined;
+    const sendTarget: string | boolean = sessionId ?? true;
     const prohibited = domainPolicy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
-    this.on('Fetch.requestPaused', (params) => {
+    const handler = (params: Record<string, unknown>) => {
       const requestId = typeof params.requestId === 'string' ? params.requestId : '';
       const req = params.request as { url?: string } | undefined;
       const resourceType = typeof params.resourceType === 'string' ? params.resourceType : 'Document';
       const url = req?.url ?? '';
       if (!requestId) return;
       if (!/^https?:/i.test(url)) {
-        void this.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+        void this.send('Fetch.continueRequest', { requestId }, 15_000, sendTarget).catch(() => undefined);
         return;
       }
       const blockedByProhibit =
@@ -416,40 +505,55 @@ export class RawCdpClient {
       const blockedByAllow =
         domainPolicy !== undefined && resourceType === 'Document' && !isUrlAllowedByPolicy(url, domainPolicy);
       if (blockedByProhibit || blockedByAllow) {
-        void this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(
-          () => undefined
-        );
+        void this.send(
+          'Fetch.failRequest',
+          { requestId, errorReason: 'BlockedByClient' },
+          15_000,
+          sendTarget
+        ).catch(() => undefined);
         return;
       }
       void assertSafeUrl(url, { allowPrivateNetwork })
-        .then(() => this.send('Fetch.continueRequest', { requestId }))
-        .catch(() => this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }))
+        .then(() => this.send('Fetch.continueRequest', { requestId }, 15_000, sendTarget))
+        .catch(() =>
+          this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, 15_000, sendTarget)
+        )
         .catch(() => undefined);
-    });
+    };
+    const unsubscribe = sessionId
+      ? this.onSession(sessionId, 'Fetch.requestPaused', handler)
+      : (() => {
+          this.on('Fetch.requestPaused', handler);
+          return () => undefined;
+        })();
     const patterns =
       mode === 'document' ? [{ urlPattern: '*', resourceType: 'Document' }] : [{ urlPattern: '*' }];
-    await this.send('Fetch.enable', { patterns });
+    await this.send('Fetch.enable', { patterns }, 15_000, sendTarget);
+    return unsubscribe;
   }
 
-  async enableDefaults(): Promise<void> {
+  async enableDefaults(sessionIdOverride: string | boolean = true): Promise<void> {
     await Promise.allSettled([
-      this.send('Page.enable'),
-      this.send('Runtime.enable'),
-      this.send('DOM.enable'),
-      this.send('Accessibility.enable'),
+      this.send('Page.enable', {}, 15_000, sessionIdOverride),
+      this.send('Runtime.enable', {}, 15_000, sessionIdOverride),
+      this.send('DOM.enable', {}, 15_000, sessionIdOverride),
+      this.send('Accessibility.enable', {}, 15_000, sessionIdOverride),
     ]);
   }
 
-  async navigate(url: string, waitMs = 600): Promise<void> {
-    const prevHref = await this.evaluate<string>('location.href').catch(() => 'about:blank');
-    await this.send('Page.navigate', { url });
+  async navigate(url: string, waitMs = 600, sessionIdOverride: string | boolean = true): Promise<void> {
+    const prevHref = await this.evaluate<string>('location.href', sessionIdOverride).catch(
+      () => 'about:blank'
+    );
+    await this.send('Page.navigate', { url }, 15_000, sessionIdOverride);
     // Wait for navigation to commit past previous URL (e.g. about:blank) and reach interactive/complete
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 150));
       try {
         const state = await this.evaluate<{ href: string; ready: string }>(
-          '({ href: location.href, ready: document.readyState })'
+          '({ href: location.href, ready: document.readyState })',
+          sessionIdOverride
         );
         const committed = state.href !== prevHref || url.startsWith('about:') || url === prevHref;
         if (committed && (state.ready === 'complete' || state.ready === 'interactive')) break;
@@ -460,12 +564,17 @@ export class RawCdpClient {
     if (waitMs > 0) await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
   }
 
-  async evaluate<T = unknown>(expression: string): Promise<T> {
-    const res = await this.send('Runtime.evaluate', {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
+  async evaluate<T = unknown>(expression: string, sessionIdOverride: string | boolean = true): Promise<T> {
+    const res = await this.send(
+      'Runtime.evaluate',
+      {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+      },
+      15_000,
+      sessionIdOverride
+    );
     const resultObj = res.result as { value?: T } | undefined;
     return resultObj?.value as T;
   }

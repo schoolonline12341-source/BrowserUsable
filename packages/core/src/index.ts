@@ -7,6 +7,7 @@ export * from './webhook.js';
 export * from './ax.js';
 export * from './browser-proxy.js';
 export * from './cdp.js';
+export * from './cdp-interact.js';
 export * from './robots.js';
 export * from './store.js';
 export * from './browser.js';

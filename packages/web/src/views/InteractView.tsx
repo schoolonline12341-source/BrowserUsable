@@ -66,6 +66,7 @@ export function InteractView() {
   const [newTabUrl, setNewTabUrl] = useState('');
   const [prompt, setPrompt] = useState('');
   const [profile, setProfile] = useState('');
+  const [backend, setBackend] = useState<'virtual-dom' | 'auto' | 'cdp'>('virtual-dom');
   const [allowedDomains, setAllowedDomains] = useState('');
   const [prohibitedDomains, setProhibitedDomains] = useState('');
   const [showPolicies, setShowPolicies] = useState(false);
@@ -75,6 +76,7 @@ export function InteractView() {
   const [error, setError] = useState('');
 
   const policyPayload = () => ({
+    backend,
     profile: profile.trim() || undefined,
     allowedDomains: allowedDomains.trim()
       ? allowedDomains
@@ -131,6 +133,17 @@ export function InteractView() {
             </p>
           </div>
           <div className="row">
+            <select
+              className="input mono"
+              aria-label="Session backend"
+              style={{ fontSize: 12, padding: '4px 8px' }}
+              value={backend}
+              onChange={(e) => setBackend(e.target.value as 'virtual-dom' | 'auto' | 'cdp')}
+            >
+              <option value="virtual-dom">Backend: Virtual DOM</option>
+              <option value="auto">Backend: Auto (CDP if set)</option>
+              <option value="cdp">Backend: CDP (strict)</option>
+            </select>
             <button type="button" className="btn btn-sm" onClick={() => setShowPolicies((s) => !s)}>
               <Shield size={13} /> {showPolicies ? 'Hide Policies' : 'Profile & Policies'}
             </button>

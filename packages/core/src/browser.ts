@@ -116,7 +116,7 @@ export async function detectBrowser(
       available: true,
       kind: 'cdp',
       cdpUrl: safeCdpUrl,
-      note: `Connected to raw CDP browser endpoint at ${safeCdpUrl} (read-only scrape only; interact uses HTTP Virtual DOM).`,
+      note: `Connected to raw CDP browser endpoint at ${safeCdpUrl} (supports scrape + opt-in interact backend: "cdp" / "auto").`,
     };
     return cachedDetection;
   }

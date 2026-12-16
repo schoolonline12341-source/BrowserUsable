@@ -517,6 +517,12 @@ export function createBrowserUsableMcpServer(
             .enum(['ax', 'markdown', 'both'])
             .optional()
             .describe('Return compact AX state, markdown, or both (default: both).'),
+          backend: z
+            .enum(['auto', 'virtual-dom', 'cdp'])
+            .optional()
+            .describe(
+              'Session backend: "virtual-dom" (default), "auto" (uses CDP when BROWSERUSABLE_CDP_URL is configured), or "cdp" (requires BROWSERUSABLE_CDP_URL; errors loudly if unavailable).'
+            ),
           code: z.string().optional(),
         },
         annotations: { readOnlyHint: false, openWorldHint: true },
