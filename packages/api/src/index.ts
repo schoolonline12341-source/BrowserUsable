@@ -180,9 +180,7 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
         // Only key on apiKeyToken when API key auth is configured AND matched; otherwise
         // unauthenticated callers could rotate bogus Bearer/x-api-key headers to bypass limits.
         apiKeyToken:
-          requiredKey && (bearer === requiredKey || apiKeyHeader === requiredKey)
-            ? bearer || apiKeyHeader
-            : '',
+          requiredKey && (bearer === requiredKey || apiKeyHeader === requiredKey) ? requiredKey : '',
         remoteAddress,
         forwardedFor: c.req.header('x-forwarded-for'),
         trustProxy: Boolean(engine.config.trustProxy),
@@ -943,9 +941,7 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
             const rateKey = resolveRateLimitKey({
               // Only key on apiKeyToken when API key auth is configured AND matched.
               apiKeyToken:
-                requiredKey && (bearer === requiredKey || headerKey === requiredKey)
-                  ? bearer || headerKey
-                  : '',
+                requiredKey && (bearer === requiredKey || headerKey === requiredKey) ? requiredKey : '',
               remoteAddress: req.socket.remoteAddress,
               forwardedFor: Array.isArray(xff) ? xff[0] : xff,
               trustProxy: Boolean(engine.config.trustProxy),

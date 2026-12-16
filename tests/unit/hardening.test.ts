@@ -98,6 +98,47 @@ describe('Shared-hosting hardening & prompt-injection boundary', () => {
     }
   });
 
+  it('keys rate limiting on requiredKey (not bogus Bearer) when dual-header auth succeeds via x-api-key', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-rl-dual-'));
+    const srv = await startApiServer({
+      host: '127.0.0.1',
+      port: 0,
+      engineOverrides: {
+        dataDir: dir,
+        apiKey: 'secret-key',
+        rateLimitPerMinute: 1,
+        enableScheduler: false,
+      },
+    });
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const r1 = await fetch(`${base}/api/v1/sessions`, {
+        headers: { 'x-api-key': 'secret-key', Authorization: 'Bearer junk-1' },
+      });
+      expect(r1.status).toBe(200);
+
+      const r2 = await fetch(`${base}/api/v1/sessions`, {
+        headers: { 'x-api-key': 'secret-key', Authorization: 'Bearer junk-2' },
+      });
+      expect(r2.status).toBe(429);
+
+      const r3 = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': 'secret-key',
+          Authorization: 'Bearer junk-3',
+        },
+        body: '{}',
+      });
+      expect(r3.status).toBe(429);
+    } finally {
+      await new Promise<void>((r) => srv.server.close(() => r()));
+      await srv.engine.closeAsync();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('gates cdpHeaders to matching origin/TLS family and strips custom webhook headers on cross-origin redirects', async () => {
     expect(isLocalCdpEndpoint('ws://127.0.0.1:9222/devtools/browser')).toBe(true);
     expect(isLocalCdpEndpoint('ws://localhost:9222/devtools/browser')).toBe(true);
