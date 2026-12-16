@@ -1,4 +1,5 @@
-FROM node:22-slim
+# Multi-stage hardened build running as non-root `node` user
+FROM node:22-slim AS builder
 
 WORKDIR /app
 
@@ -15,11 +16,24 @@ RUN npm ci
 COPY packages packages
 COPY sdk/js sdk/js
 
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
+FROM node:22-slim AS runner
+
+WORKDIR /app
+ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3002
 ENV BROWSERUSABLE_DATA_DIR=/data
+
+COPY --from=builder --chown=node:node /app/package.json /app/package-lock.json ./
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/packages ./packages
+COPY --from=builder --chown=node:node /app/sdk/js ./sdk/js
+
+RUN mkdir -p /data && chown -R node:node /data
+
+USER node
 VOLUME ["/data"]
 EXPOSE 3002
 

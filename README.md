@@ -157,9 +157,11 @@ print(results)
 | `BROWSERUSABLE_CDP_INTERCEPT` | `all` (default) \| `document` (fewer remote WS round-trips) \| `off` (explicit operator opt-out) |
 | `BROWSERUSABLE_ALLOW_INSECURE_CDP` | Set `true` only on trusted private networks to allow non-loopback `ws://` / `http://` CDP URLs (default `false`) |
 | `BROWSERUSABLE_CDP_CLOSE_REMOTE` | Set `true` to send `Browser.close` on disconnect (default `false`: detach cleanly without killing external sessions) |
+| `BROWSERUSABLE_CDP_STOP_URL` | Optional teardown webhook (`POST`, supports `{sessionId}`) to release billed cloud browser sessions on `deleteSession()` |
 | `BROWSERUSABLE_CHROME_PATH` | Explicit path to local Chrome/Chromium executable |
 | `BROWSERUSABLE_DATA_DIR` | Custom SQLite/JSON storage directory (default `.browserusable`) |
-| `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*`, `/mcp`, `/sse`, `/messages` |
+| `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*`, `/mcp`, `/sse`, `/messages` (recommended when binding beyond loopback) |
+| `BROWSERUSABLE_RATE_LIMIT_PER_MINUTE` | Optional per-API-key/IP sliding-window rate limit on `/api/v1/*` and `/mcp` (`0` = disabled) |
 | `BROWSERUSABLE_CORS_ORIGINS` | Comma-separated allowlist for cross-origin browser access on REST and MCP endpoints (empty by default: same-origin only) |
 | `BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true` | Allow scraping localhost / private IPs (disabled by default for SSRF safety) |
 | `OLLAMA_URL` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional LLM upgrade for schema extraction & agent synthesis |
@@ -178,6 +180,7 @@ print(results)
 - **MCP CORS**: `/mcp`, `/sse`, and `/messages` emit no cross-origin CORS headers by default (safe for local CLI/desktop MCP clients). Set `BROWSERUSABLE_CORS_ORIGINS` to explicitly opt in browser-based MCP clients to `OPTIONS` preflight and cross-origin access.
 - **Storage backends**: Uses Node's built-in SQLite (`node:sqlite`) on Node 22+ and automatically falls back to atomic JSON storage on Node 20. CI exercises both (`BROWSERUSABLE_STORE=json` on Node 20 and `sqlite` on Node 22).
 - **Supply-chain note**: Install from the repository with `npm ci` (never pipe unpinned remote scripts into `bash`). Packages and background processes persist only inside the active runtime environment/sandbox.
+- **Backend guidance & docs**: Prefer `backend: "auto"` or `"cdp"` for dynamic JS web apps (React/Next/Vue, SSO, OOPIFs) and reserve zero-dep `backend: "virtual-dom"` for fast static HTML/form workflows. HTTP cookies are managed by `tough-cookie` (`rejectPublicSuffixes: true`). `@browserusable/mcp` exports `wrapUntrustedContent()` to frame scraped page content as untrusted external data. See [`SECURITY.md`](SECURITY.md) and [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Testing
 

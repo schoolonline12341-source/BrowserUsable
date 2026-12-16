@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { diffIndexedStates } from '../ax.js';
 import { RawCdpClient } from '../cdp.js';
 import { assertUrlAllowedByPolicy, type DomainPolicy, type SecretVault } from '../domains.js';
@@ -14,7 +17,7 @@ import type {
   InteractTabSummary,
   ScrapeAction,
 } from '../types.js';
-import { executeCdpAction, promptToActions, recordTrace } from './actions.js';
+import { executeCdpAction, promptToActions, recordTrace, waitForSettle } from './actions.js';
 import { exportRemoteCookies, getRemoteCookieSummary, importRemoteCookies } from './cookies.js';
 import { snapshotTabWithOopifs } from './snapshot.js';
 import {
@@ -397,7 +400,8 @@ export class CdpInteractManager {
     const targetUrl = normalizeUrl(rawUrl);
     assertUrlAllowedByPolicy(targetUrl, session.policy);
     await assertSafeUrl(targetUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
-    await session.client.navigate(targetUrl, 400, tab.sendTarget);
+    await session.client.navigate(targetUrl, 0, tab.sendTarget);
+    await waitForSettle(tab, 150, 2_500);
     const liveHref = await session.client
       .evaluate<string>('location.href', tab.sendTarget)
       .catch(() => targetUrl);
@@ -410,6 +414,69 @@ export class CdpInteractManager {
     }
     setTabUrl(tab, liveHref || targetUrl, vault);
   };
+
+  private async setupDownloadTracking(session: CdpLiveSession): Promise<void> {
+    try {
+      const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cdp-dl-'));
+      session.downloadDir = downloadDir;
+      session.rootUnsubscribers.push(
+        session.client.on('Browser.downloadWillBegin', (params) => {
+          const guid = typeof params.guid === 'string' ? params.guid : '';
+          if (!guid) return;
+          session.downloads.set(guid, {
+            guid,
+            suggestedFilename:
+              typeof params.suggestedFilename === 'string'
+                ? path.basename(params.suggestedFilename)
+                : undefined,
+            state: 'inProgress',
+          });
+        }),
+        session.client.on('Browser.downloadProgress', (params) => {
+          const guid = typeof params.guid === 'string' ? params.guid : '';
+          if (!guid) return;
+          const prev = session.downloads.get(guid) ?? { guid, state: 'inProgress' as const };
+          const stateRaw = String(params.state ?? '');
+          const state = stateRaw === 'completed' || stateRaw === 'canceled' ? stateRaw : 'inProgress';
+          session.downloads.set(guid, {
+            ...prev,
+            sizeBytes: typeof params.receivedBytes === 'number' ? params.receivedBytes : prev.sizeBytes,
+            state,
+          });
+        })
+      );
+      await session.client
+        .send(
+          'Browser.setDownloadBehavior',
+          { behavior: 'allow', downloadPath: downloadDir, eventsEnabled: true },
+          3_000,
+          false
+        )
+        .catch(() => undefined);
+    } catch {
+      // Optional capability; ignore if remote browser rejects download configuration
+    }
+  }
+
+  private async invokeProviderStopHook(sessionId: string): Promise<void> {
+    const rawTemplate = this.config.cdpStopUrl?.trim();
+    if (!rawTemplate) return;
+    const stopUrl = rawTemplate.replace(/\{sessionId\}/g, encodeURIComponent(sessionId));
+    try {
+      await assertSafeUrl(stopUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
+      await fetch(stopUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.config.cdpHeaders ?? {}),
+        },
+        body: JSON.stringify({ sessionId }),
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch {
+      // Best-effort teardown hook; never mask session cleanup
+    }
+  }
 
   async interact(req: InteractRequest): Promise<InteractResult> {
     if (!this.config.cdpUrl) {
@@ -479,11 +546,14 @@ export class CdpInteractManager {
           hasSecretFilled: false,
           singlePageMode: false,
           profile: req.profile,
+          downloads: new Map(),
+          rootUnsubscribers: [],
           actionLog: [],
           createdAt: new Date().toISOString(),
           lastActiveAt: Date.now(),
           mutex: Promise.resolve(),
         };
+        await this.setupDownloadTracking(session);
 
         let initialTab: CdpTabState;
         if (!client.isBrowserRoot()) {
@@ -673,6 +743,7 @@ export class CdpInteractManager {
           ...(screenshot ? { screenshot } : {}),
           ...(cookieSummary ? { cookieSummary } : {}),
           ...(exportedCookies ? { exportedCookies } : {}),
+          ...(session!.downloads.size > 0 ? { downloadedFiles: [...session!.downloads.values()] } : {}),
           actionsExecuted,
           ...(warnings.length > 0 ? { warnings } : {}),
         };
@@ -699,10 +770,21 @@ export class CdpInteractManager {
     if (!session) return false;
     this.sessions.delete(sessionId);
     if (session.idleTimer) clearTimeout(session.idleTimer);
+    for (const unsub of session.rootUnsubscribers) unsub();
+    session.rootUnsubscribers = [];
     for (const tab of session.tabs.values()) {
       await this.cleanupTab(session.client, tab);
     }
     await session.client.close().catch(() => undefined);
+    if (session.downloadDir) {
+      try {
+        fs.rmSync(session.downloadDir, { recursive: true, force: true });
+      } catch {
+        // ignore temp dir cleanup failure
+      }
+      session.downloadDir = undefined;
+    }
+    await this.invokeProviderStopHook(sessionId);
     return true;
   }
 

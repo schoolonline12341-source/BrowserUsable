@@ -15,6 +15,7 @@ import {
 } from '@browserusable/core';
 import { createMcpNodeHandler, getToolCatalog, type McpProfile } from '@browserusable/mcp';
 import { buildOpenApiSpec } from './openapi.js';
+import { SlidingWindowRateLimiter } from './middleware/rate-limit.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { resolveWebDistDir, safeReadStatic } from './static.js';
 
@@ -138,19 +139,27 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return next();
   });
 
-  // Optional Bearer / x-api-key auth (DISABLED by default — 100% free & zero-config!)
+  // Optional Bearer / x-api-key auth + sliding-window rate limiter (DISABLED by default — zero-config local use!)
+  const apiRateLimiter = new SlidingWindowRateLimiter(engine.config.rateLimitPerMinute ?? 0);
   app.use('/api/v1/*', async (c, next) => {
     const requiredKey = engine.config.apiKey;
-    if (!requiredKey || c.req.path === '/api/v1/health' || c.req.path === '/api/v1/openapi.json') {
-      return next();
-    }
+    const isPublic = c.req.path === '/api/v1/health' || c.req.path === '/api/v1/openapi.json';
     const auth = c.req.header('authorization') ?? '';
     const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
     const apiKeyHeader = c.req.header('x-api-key') ?? c.req.header('x-browserusable-api-key') ?? '';
-    if (bearer === requiredKey || apiKeyHeader === requiredKey) {
-      return next();
+    if (requiredKey && !isPublic && bearer !== requiredKey && apiKeyHeader !== requiredKey) {
+      return c.json({ success: false, error: 'Unauthorized: invalid or missing API key' }, 401);
     }
-    return c.json({ success: false, error: 'Unauthorized: invalid or missing API key' }, 401);
+    if (!isPublic && (engine.config.rateLimitPerMinute ?? 0) > 0) {
+      const rateKey =
+        bearer || apiKeyHeader || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'anonymous';
+      const decision = apiRateLimiter.check(rateKey);
+      if (!decision.allowed) {
+        c.header('Retry-After', String(decision.retryAfterSec));
+        return c.json({ success: false, error: 'Rate limit exceeded. Try again later.' }, 429);
+      }
+    }
+    return next();
   });
 
   // Global clean error handler
@@ -861,10 +870,17 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const mcpProfile = options.mcpProfile ?? 'full';
   const engine = await BrowserUsableEngine.create(options.engineOverrides);
+  const isLoopbackBind = host === '127.0.0.1' || host === '::1' || host === 'localhost' || host === '[::1]';
+  if (!isLoopbackBind && !engine.config.apiKey) {
+    console.warn(
+      `[browserusable:security] WARNING: binding to non-loopback host "${host}" without BROWSERUSABLE_API_KEY set. Set BROWSERUSABLE_API_KEY (and optionally BROWSERUSABLE_RATE_LIMIT_PER_MINUTE) before exposing this server to a network.`
+    );
+  }
   const app = createApiApp({ engine, webDistDir: options.webDistDir, mcpProfile });
   const handleMcp = createMcpNodeHandler(engine, { profile: mcpProfile });
   const honoListener = getRequestListener(app.fetch);
   const allowedOrigins = new Set(engine.config.corsOrigins ?? []);
+  const mcpRateLimiter = new SlidingWindowRateLimiter(engine.config.rateLimitPerMinute ?? 0);
 
   // Dispatch /mcp, /sse, and /messages directly to Node's IncomingMessage/ServerResponse
   // so @hono/node-server never touches already-sent responses (no RESPONSE_ALREADY_SENT workaround).
@@ -875,15 +891,23 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
         if (pathname === '/mcp' || pathname === '/sse' || pathname === '/messages') {
           if (applyConfiguredMcpCors(req, res, allowedOrigins)) return;
           const requiredKey = engine.config.apiKey;
-          if (requiredKey) {
-            const auth = String(req.headers.authorization ?? '');
-            const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-            const headerKey = String(
-              req.headers['x-api-key'] ?? req.headers['x-browserusable-api-key'] ?? ''
-            );
-            if (bearer !== requiredKey && headerKey !== requiredKey) {
-              res.writeHead(401, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ success: false, error: 'Unauthorized: invalid or missing API key' }));
+          const auth = String(req.headers.authorization ?? '');
+          const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+          const headerKey = String(req.headers['x-api-key'] ?? req.headers['x-browserusable-api-key'] ?? '');
+          if (requiredKey && bearer !== requiredKey && headerKey !== requiredKey) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Unauthorized: invalid or missing API key' }));
+            return;
+          }
+          if ((engine.config.rateLimitPerMinute ?? 0) > 0) {
+            const rateKey = bearer || headerKey || req.socket.remoteAddress || 'anonymous';
+            const decision = mcpRateLimiter.check(rateKey);
+            if (!decision.allowed) {
+              res.writeHead(429, {
+                'Content-Type': 'application/json',
+                'Retry-After': String(decision.retryAfterSec),
+              });
+              res.end(JSON.stringify({ success: false, error: 'Rate limit exceeded. Try again later.' }));
               return;
             }
           }

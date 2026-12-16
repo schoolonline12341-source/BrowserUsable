@@ -101,6 +101,7 @@ export class BrowserUsableStore {
         db.exec(`
           PRAGMA journal_mode = WAL;
           PRAGMA synchronous = NORMAL;
+          PRAGMA busy_timeout = 5000;
           CREATE TABLE IF NOT EXISTS scrape_cache (
             key TEXT PRIMARY KEY,
             url TEXT NOT NULL,

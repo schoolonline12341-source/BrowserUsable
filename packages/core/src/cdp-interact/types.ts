@@ -54,6 +54,13 @@ export interface CdpTabState {
   inFlightRequests: number;
 }
 
+export interface CdpDownloadRecord {
+  guid: string;
+  suggestedFilename?: string;
+  sizeBytes?: number;
+  state: 'inProgress' | 'completed' | 'canceled';
+}
+
 export interface CdpLiveSession {
   id: string;
   client: RawCdpClient;
@@ -64,6 +71,9 @@ export interface CdpLiveSession {
   hasSecretFilled: boolean;
   singlePageMode: boolean;
   profile?: string;
+  downloadDir?: string;
+  downloads: Map<string, CdpDownloadRecord>;
+  rootUnsubscribers: Array<() => void>;
   actionLog: ActionTraceEntry[];
   createdAt: string;
   lastActiveAt: number;

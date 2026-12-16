@@ -389,7 +389,11 @@ describe('Core Engine', () => {
   });
 
   it('extracts SPA __NEXT_DATA__ hydration text without needing a browser', async () => {
-    const doc = await apiHandle.engine.scrape({ url: `${fixtureUrl}/spa`, formats: ['markdown'] });
+    const doc = await apiHandle.engine.scrape({
+      url: `${fixtureUrl}/spa`,
+      formats: ['markdown'],
+      useBrowser: 'never',
+    });
     expect(doc.success).toBe(true);
     expect(doc.metadata.engine).toBe('http+hydration');
     expect(doc.markdown).toContain('Hydrated SPA content extracted seamlessly');

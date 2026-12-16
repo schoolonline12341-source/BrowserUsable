@@ -9,10 +9,34 @@ services:
       - HOST=0.0.0.0
       - PORT=3002
       - BROWSERUSABLE_DATA_DIR=/data
+      # Strongly recommended when binding beyond loopback:
+      # - BROWSERUSABLE_API_KEY=change-me-to-a-strong-random-key
+      # - BROWSERUSABLE_RATE_LIMIT_PER_MINUTE=120
+      # Optional remote CDP endpoint (browser-root /devtools/browser... or wss://...):
+      # - BROWSERUSABLE_CDP_URL=http://chromium:9222
+      # - BROWSERUSABLE_CDP_INTERCEPT=all
+      # - BROWSERUSABLE_CDP_STOP_URL=https://provider.example/sessions/{sessionId}/stop
       # Optional free upgrades:
       # - SEARXNG_URL=http://searxng:8080
       # - OLLAMA_URL=http://ollama:11434
       # - OLLAMA_MODEL=llama3.2
+    restart: unless-stopped
+
+  # Optional: isolated remote Chromium sidecar (docker compose --profile cdp up)
+  # Pair with firewall/NetworkPolicy blocking RFC1918 + 169.254.169.254 egress for DNS-rebinding defense.
+  chromium:
+    profiles: ["cdp"]
+    image: zenika/alpine-chrome:with-puppeteer
+    command:
+      - --no-sandbox
+      - --disable-dev-shm-usage
+      - --remote-debugging-address=0.0.0.0
+      - --remote-debugging-port=9222
+      - --user-data-dir=/tmp/chrome-profile
+    expose:
+      - "9222"
+    networks:
+      - internal-cdp
     restart: unless-stopped
 
   # Optional: docker compose --profile search up
@@ -32,6 +56,10 @@ services:
     volumes:
       - ollama-data:/root/.ollama
     restart: unless-stopped
+
+networks:
+  internal-cdp:
+    internal: false # Replace with egress-filtered bridge / VPC NetworkPolicy blocking private CIDRs
 
 volumes:
   browserusable-data:

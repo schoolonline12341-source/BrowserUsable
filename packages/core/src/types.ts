@@ -539,6 +539,12 @@ export interface InteractResult {
   screenshot?: string;
   cookieSummary?: CdpCookieSummary[];
   exportedCookies?: CdpCookieParam[];
+  downloadedFiles?: Array<{
+    guid: string;
+    suggestedFilename?: string;
+    sizeBytes?: number;
+    state: 'inProgress' | 'completed' | 'canceled';
+  }>;
   actionsExecuted: string[];
   warnings?: string[];
   error?: string;
@@ -721,10 +727,12 @@ export interface BrowserUsableConfig {
   cdpInterceptMode?: CdpInterceptMode;
   allowInsecureCdp?: boolean;
   closeRemoteCdp?: boolean;
+  cdpStopUrl?: string;
   allowCdpEval?: boolean;
   allowCookieExport?: boolean;
   maxCdpSessions?: number;
   maxCdpTabsPerSession?: number;
+  rateLimitPerMinute?: number;
   enableScheduler: boolean;
   allowLocalFileParse: boolean;
   allowedFileRoot?: string;
