@@ -676,7 +676,7 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
         dataDir: corsDir,
         allowPrivateNetwork: true,
         enableScheduler: false,
-        corsOrigins: ['https://mcp-client.example'],
+        corsOrigins: ['https://mcp-client.example', 'https://app.example.com/'],
       },
     });
     try {
@@ -687,6 +687,15 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
       expect(preflight.status).toBe(204);
       expect(preflight.headers.get('access-control-allow-origin')).toBe('https://mcp-client.example');
       expect(preflight.headers.get('access-control-allow-headers')).toContain('Mcp-Session-Id');
+
+      const trailingSlashPreflight = await fetch(`http://127.0.0.1:${corsSrv.port}/mcp`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://app.example.com' },
+      });
+      expect(trailingSlashPreflight.status).toBe(204);
+      expect(trailingSlashPreflight.headers.get('access-control-allow-origin')).toBe(
+        'https://app.example.com'
+      );
     } finally {
       await new Promise<void>((resolve) => corsSrv.server.close(() => resolve()));
       await corsSrv.engine.close();

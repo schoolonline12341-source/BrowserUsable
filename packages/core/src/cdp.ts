@@ -150,7 +150,13 @@ export class RawCdpClient {
       '--disable-gpu',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
-      ...(proxyUrl ? [`--proxy-server=${proxyUrl}`, '--proxy-bypass-list=<-loopback>'] : []),
+      ...(proxyUrl
+        ? [
+            `--proxy-server=${proxyUrl}`,
+            '--proxy-bypass-list=<-loopback>',
+            '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+          ]
+        : []),
       'about:blank',
     ];
     const proc = spawn(executablePath, args, { stdio: ['ignore', 'ignore', 'pipe'] });

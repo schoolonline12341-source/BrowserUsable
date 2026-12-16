@@ -190,7 +190,12 @@ export async function renderWithBrowser(options: {
     browser = await chromium.launch({
       headless: true,
       ...(chromePath ? { executablePath: chromePath } : {}),
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+      ],
     });
     const context = await browser.newContext({
       viewport: options.mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },

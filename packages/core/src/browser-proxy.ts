@@ -119,8 +119,17 @@ export async function startPinnedBrowserProxy(
         pinned = await resolvePinnedAddress(targetUrl.hostname, { allowPrivateNetwork });
       } catch (err) {
         const msg = (err as Error).message;
-        res.writeHead(msg.startsWith('Blocked ') ? 403 : 502, { 'Content-Type': 'text/plain' });
-        res.end(msg);
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(msg.startsWith('Blocked ') ? 403 : 502, { 'Content-Type': 'text/plain' });
+          res.end(msg);
+        }
+        return;
+      }
+      if (res.writableEnded || res.destroyed) return;
+      const pinnedHost = pinned.family === 6 ? `[${pinned.address}]` : pinned.address;
+      if (isProhibited(`http://${pinnedHost}:${port}${targetUrl.pathname}${targetUrl.search}`, prohibited)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Blocked by domain policy');
         return;
       }
 
@@ -143,14 +152,16 @@ export async function startPinnedBrowserProxy(
       );
       upstream.on('timeout', () => upstream.destroy(new Error('Upstream timeout')));
       upstream.on('error', (err) => {
-        if (!res.headersSent) {
+        if (!res.headersSent && !res.destroyed) {
           res.writeHead(502, { 'Content-Type': 'text/plain' });
           res.end(err.message);
         } else {
           res.destroy();
         }
       });
-      req.on('aborted', () => upstream.destroy());
+      res.on('close', () => {
+        if (!res.writableEnded) upstream.destroy();
+      });
       req.pipe(upstream);
     })();
   });
@@ -159,16 +170,21 @@ export async function startPinnedBrowserProxy(
 
   server.on('connect', (req, clientSocket, head) => {
     const sock = clientSocket as net.Socket;
+    // Attach error handler immediately before any await or sock.end() so client RSTs never crash the process
+    sock.on('error', () => undefined);
     trackSocket(sock);
+    const safeEnd = (response: string) => {
+      if (!sock.destroyed) sock.end(response);
+    };
     void (async () => {
       const target = parseConnectAuthority(req.url ?? '');
       if (!target) {
-        sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+        safeEnd('HTTP/1.1 400 Bad Request\r\n\r\n');
         return;
       }
       const policyHost = target.host.includes(':') ? `[${target.host}]` : target.host;
       if (isProhibited(`https://${policyHost}:${target.port}/`, prohibited)) {
-        sock.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        safeEnd('HTTP/1.1 403 Forbidden\r\n\r\n');
         return;
       }
       let pinned: { address: string; family: 4 | 6 };
@@ -176,7 +192,13 @@ export async function startPinnedBrowserProxy(
         pinned = await resolvePinnedAddress(target.host, { allowPrivateNetwork });
       } catch (err) {
         const blocked = (err as Error).message.startsWith('Blocked ');
-        sock.end(blocked ? 'HTTP/1.1 403 Forbidden\r\n\r\n' : 'HTTP/1.1 502 Bad Gateway\r\n\r\n');
+        safeEnd(blocked ? 'HTTP/1.1 403 Forbidden\r\n\r\n' : 'HTTP/1.1 502 Bad Gateway\r\n\r\n');
+        return;
+      }
+      if (sock.destroyed) return;
+      const pinnedHost = pinned.family === 6 ? `[${pinned.address}]` : pinned.address;
+      if (isProhibited(`https://${pinnedHost}:${target.port}/`, prohibited)) {
+        safeEnd('HTTP/1.1 403 Forbidden\r\n\r\n');
         return;
       }
 
@@ -200,7 +222,7 @@ export async function startPinnedBrowserProxy(
 
       const fail = (status: string) => {
         if (!established && !sock.destroyed) {
-          sock.end(`HTTP/1.1 ${status}\r\n\r\n`);
+          safeEnd(`HTTP/1.1 ${status}\r\n\r\n`);
         } else {
           sock.destroy();
         }
@@ -209,7 +231,6 @@ export async function startPinnedBrowserProxy(
 
       upstream.on('timeout', () => fail('504 Gateway Timeout'));
       upstream.on('error', () => fail('502 Bad Gateway'));
-      sock.on('error', () => upstream.destroy());
       sock.on('close', () => upstream.destroy());
     })();
   });

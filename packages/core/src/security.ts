@@ -79,6 +79,21 @@ function hextetsToIpv4(high: number, low: number): string {
   return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
 }
 
+/**
+ * Canonicalizes IPv4-mapped IPv6 literals (e.g. "[::ffff:127.0.0.1]" or "[::ffff:7f00:1]")
+ * to dotted IPv4 ("127.0.0.1"). Non-mapped hosts are returned stripped of brackets and lowercased.
+ */
+export function canonicalizeIpv4MappedIpv6(raw: string): string {
+  const clean = raw.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean.includes(':')) return clean;
+  const h = parseIpv6Hextets(clean);
+  if (!h) return clean;
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return hextetsToIpv4(h[6], h[7]);
+  }
+  return clean;
+}
+
 export function isPrivateIpv6(ip: string): boolean {
   const h = parseIpv6Hextets(ip);
   if (!h) return true; // fail closed on unparseable IPv6

@@ -127,4 +127,90 @@ describe('startPinnedBrowserProxy', () => {
       await proxy.close();
     }
   });
+
+  it('does not crash or emit uncaughtException on CONNECT followed by immediate TCP RST', async () => {
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => uncaught.push(err);
+    process.on('uncaughtException', onUncaught);
+    const proxy = await startPinnedBrowserProxy({ allowPrivateNetwork: false });
+    try {
+      for (let i = 0; i < 3; i++) {
+        await new Promise<void>((resolve) => {
+          const sock = net.connect(proxy.port, '127.0.0.1');
+          sock.on('error', () => undefined);
+          sock.once('connect', () => {
+            sock.write(`CONNECT 127.0.0.1:${echoTcpPort} HTTP/1.1\r\nHost: 127.0.0.1:${echoTcpPort}\r\n\r\n`);
+            sock.resetAndDestroy();
+            setTimeout(resolve, 40);
+          });
+        });
+      }
+      await new Promise((r) => setTimeout(r, 80));
+      expect(uncaught).toHaveLength(0);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      await proxy.close();
+    }
+  });
+
+  it('blocks IPv4-mapped IPv6 and resolved pinned IPs matching prohibitedDomains when allowPrivateNetwork is true', async () => {
+    const proxy = await startPinnedBrowserProxy({
+      allowPrivateNetwork: true,
+      domainPolicy: { prohibitedDomains: ['127.0.0.1', '::1'] },
+    });
+    try {
+      const mappedResp = await sendRawProxyRequest(
+        proxy.port,
+        `GET http://[::ffff:127.0.0.1]:${targetHttpPort}/p HTTP/1.1\r\nHost: [::ffff:127.0.0.1]:${targetHttpPort}\r\nConnection: close\r\n\r\n`
+      );
+      expect(mappedResp).toMatch(/^HTTP\/1\.1 403 /);
+
+      const localhostResp = await sendRawProxyRequest(
+        proxy.port,
+        `GET http://localhost:${targetHttpPort}/p HTTP/1.1\r\nHost: localhost:${targetHttpPort}\r\nConnection: close\r\n\r\n`
+      );
+      expect(localhostResp).toMatch(/^HTTP\/1\.1 403 /);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it('closes slow HTTP upstream connections promptly when the client aborts mid-stream', async () => {
+    let upstreamClosed = false;
+    let upstreamStarted!: () => void;
+    const started = new Promise<void>((r) => {
+      upstreamStarted = r;
+    });
+    const slowUpstream = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('partial');
+      res.on('close', () => {
+        upstreamClosed = true;
+      });
+      upstreamStarted();
+      const t = setInterval(() => {
+        if (res.writableEnded || res.destroyed) clearInterval(t);
+      }, 50);
+    });
+    await new Promise<void>((r) => slowUpstream.listen(0, '127.0.0.1', r));
+    const slowPort = (slowUpstream.address() as net.AddressInfo).port;
+    const proxy = await startPinnedBrowserProxy({ allowPrivateNetwork: true });
+    try {
+      const sock = net.connect(proxy.port, '127.0.0.1');
+      sock.on('error', () => undefined);
+      await new Promise<void>((r) => sock.once('connect', r));
+      sock.write(`GET http://127.0.0.1:${slowPort}/slow HTTP/1.1\r\nHost: 127.0.0.1:${slowPort}\r\n\r\n`);
+      await started;
+      await new Promise((r) => setTimeout(r, 50));
+      sock.destroy();
+      const deadline = Date.now() + 500;
+      while (!upstreamClosed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(upstreamClosed).toBe(true);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((r) => slowUpstream.close(() => r()));
+    }
+  });
 });

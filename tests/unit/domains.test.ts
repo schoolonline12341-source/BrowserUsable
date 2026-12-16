@@ -20,6 +20,13 @@ describe('domains & secrets unit tests', () => {
     expect(matchesDomainPattern('https://example.com/docs-evil', 'https://example.com/docs')).toBe(false);
     expect(matchesDomainPattern('https://example.com/blog', 'https://example.com/docs')).toBe(false);
     expect(matchesDomainPattern('ftp://example.com/file', '*.example.com')).toBe(false);
+    // Trailing dots & IPv4-mapped IPv6 bypass regressions
+    expect(matchesDomainPattern('https://evil.com./', 'evil.com', 'prohibit')).toBe(true);
+    expect(matchesDomainPattern('https://sub.evil.com./', 'evil.com', 'prohibit')).toBe(true);
+    expect(matchesDomainPattern('http://[::ffff:127.0.0.1]/', '127.0.0.1', 'prohibit')).toBe(true);
+    expect(matchesDomainPattern('http://[::ffff:7f00:1]/', '127.0.0.1', 'prohibit')).toBe(true);
+    expect(matchesDomainPattern('http://[::1]:8080/x', '::1', 'prohibit')).toBe(true);
+    expect(matchesDomainPattern('https://docs.example.com./a', '*.example.com.')).toBe(true);
   });
 
   it('prohibitedDomains always overrides allowedDomains', () => {

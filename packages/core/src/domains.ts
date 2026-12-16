@@ -1,3 +1,5 @@
+import { canonicalizeIpv4MappedIpv6 } from './security.js';
+
 /**
  * BrowserUsable domain allow/prohibit policy matcher & secret redactor.
  *
@@ -41,8 +43,12 @@ export function matchesDomainPattern(
 
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
 
-  const host = u.hostname.toLowerCase();
+  const rawHost = u.hostname.toLowerCase().replace(/\.+$/, '');
+  const mappedHost = canonicalizeIpv4MappedIpv6(rawHost);
+  // Canonicalize IPv4-mapped IPv6 (e.g. [::ffff:127.0.0.1] or [::ffff:7f00:1]) to dotted IPv4
+  const host = mappedHost !== rawHost.replace(/^\[|\]$/g, '') ? mappedHost : rawHost;
   const hostPort = u.port ? `${host}:${u.port}` : host;
+  const rawHostPort = u.port ? `${rawHost}:${u.port}` : rawHost;
   const fullNoHash = `${u.protocol}//${hostPort}${u.pathname}${u.search}`.toLowerCase();
 
   // Scheme-qualified pattern (e.g. "https://example.com/docs", "https://*.example.com", or "https://*.example.com/*")
@@ -61,7 +67,10 @@ export function matchesDomainPattern(
     try {
       const pUrl = new URL(pattern);
       if (pUrl.protocol !== u.protocol) return false;
-      if (pUrl.hostname.toLowerCase() !== host) return false;
+      const pHostRaw = pUrl.hostname.toLowerCase().replace(/\.+$/, '');
+      const pHostMapped = canonicalizeIpv4MappedIpv6(pHostRaw);
+      const pHost = pHostMapped !== pHostRaw.replace(/^\[|\]$/g, '') ? pHostMapped : pHostRaw;
+      if (pHost !== host) return false;
       if (pUrl.port && pUrl.port !== u.port) return false;
       if (pUrl.pathname && pUrl.pathname !== '/') {
         const prefix = pUrl.pathname.replace(/\/+$/, '').toLowerCase();
@@ -77,13 +86,14 @@ export function matchesDomainPattern(
 
   // Wildcard host pattern (e.g. "*.example.com")
   if (pattern.startsWith('*.')) {
-    const base = pattern.slice(2).split('/')[0];
+    const base = pattern.slice(2).split('/')[0].replace(/\.+$/, '');
     return host === base || host.endsWith(`.${base}`);
   }
 
-  // Host with optional port (e.g. "localhost:8080")
-  if (pattern.includes(':') && !pattern.startsWith('[')) {
-    return hostPort === pattern;
+  // Host with optional port (e.g. "localhost:8080") — require exactly one colon so bare IPv6 (e.g. "::1") falls through to plain host matching
+  if ((pattern.match(/:/g) ?? []).length === 1 && !pattern.startsWith('[')) {
+    const normalizedPattern = pattern.replace(/\.+(?=:)/, '');
+    return hostPort === normalizedPattern || rawHostPort === normalizedPattern;
   }
 
   // Host with path (e.g. "example.com/docs/*")
@@ -93,11 +103,14 @@ export function matchesDomainPattern(
     return candidate.startsWith(pattern);
   }
 
-  // Plain host (e.g. "example.com" or "mail.example.com")
-  if (host === pattern) return true;
-  if (mode === 'prohibit' && host.endsWith(`.${pattern}`)) return true;
-  const dotCount = (pattern.match(/\./g) ?? []).length;
-  if (dotCount === 1 && host === `www.${pattern}`) return true;
+  // Plain host (e.g. "example.com", "mail.example.com", "127.0.0.1", "::1", or "[::ffff:127.0.0.1]")
+  const plainRaw = pattern.replace(/\.+$/, '');
+  const plainMapped = canonicalizeIpv4MappedIpv6(plainRaw);
+  const plain = plainMapped !== plainRaw.replace(/^\[|\]$/g, '') ? plainMapped : plainRaw;
+  if (host === plain || rawHost === plainRaw || mappedHost === plainMapped) return true;
+  if (mode === 'prohibit' && host.endsWith(`.${plain}`)) return true;
+  const dotCount = (plain.match(/\./g) ?? []).length;
+  if (dotCount === 1 && host === `www.${plain}`) return true;
   return false;
 }
 
