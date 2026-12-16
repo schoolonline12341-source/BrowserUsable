@@ -22,6 +22,38 @@ export function normalizeUrl(raw: string): string {
   return parsed.toString();
 }
 
+/**
+ * Redacts userinfo credentials and query parameter values from URLs (e.g. tokenized wss:// CDP URLs)
+ * before displaying them in doctor responses, UI views, warnings, or error messages.
+ */
+export function redactUrlSecrets(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const hasCreds = Boolean(parsed.username || parsed.password);
+    if (hasCreds) {
+      parsed.username = '***';
+      parsed.password = '';
+    }
+    parsed.hash = '';
+    if (parsed.search) {
+      const redactedParams = new URLSearchParams();
+      for (const key of parsed.searchParams.keys()) {
+        redactedParams.append(key, '***');
+      }
+      // Preserve literal '***' instead of URL-encoding '*' as '%2A'
+      parsed.search = `?${[...redactedParams.keys()].map((k) => `${encodeURIComponent(k)}=***`).join('&')}`;
+    }
+    return parsed.toString().replace(/%2A%2A%2A/gi, '***');
+  } catch {
+    return trimmed
+      .replace(/:\/\/[^/@\s]+@/, '://***@')
+      .replace(/\?[^#\s]*/, '?***')
+      .replace(/#.*$/, '');
+  }
+}
+
 export function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split('.').map((p) => Number.parseInt(p, 10));
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return false;

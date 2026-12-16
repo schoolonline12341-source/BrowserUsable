@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { startPinnedBrowserProxy, type PinnedBrowserProxy } from './browser-proxy.js';
 import { isUrlAllowedByPolicy, matchesDomainPattern, type DomainPolicy } from './domains.js';
-import { assertSafeUrl } from './security.js';
+import { assertSafeUrl, redactUrlSecrets } from './security.js';
 import type { ScrapeAction } from './types.js';
 
 export interface BrowserInfo {
@@ -36,6 +36,7 @@ const CANDIDATE_PATHS = [
 ];
 
 let cachedDetection: BrowserInfo | null = null;
+let cachedDetectionKey = '';
 
 function findSystemChrome(explicitPath?: string): string | undefined {
   if (explicitPath && fs.existsSync(explicitPath)) return explicitPath;
@@ -75,14 +76,27 @@ export async function detectBrowser(
   forceRefresh = false,
   cdpUrl?: string
 ): Promise<BrowserInfo> {
-  if (cachedDetection && !forceRefresh) return cachedDetection;
+  const cacheKey = `${explicitChromePath ?? ''}|${cdpUrl ?? ''}|${typeof WebSocket}`;
+  if (cachedDetection && cachedDetectionKey === cacheKey && !forceRefresh) return cachedDetection;
 
   if (cdpUrl) {
+    const safeCdpUrl = redactUrlSecrets(cdpUrl);
+    if (typeof WebSocket === 'undefined') {
+      cachedDetectionKey = cacheKey;
+      cachedDetection = {
+        available: false,
+        kind: 'cdp',
+        cdpUrl: safeCdpUrl,
+        note: `BROWSERUSABLE_CDP_URL (${safeCdpUrl}) is configured, but global WebSocket is unavailable (requires Node.js >= 22, or NODE_OPTIONS=--experimental-websocket on Node 20.10+).`,
+      };
+      return cachedDetection;
+    }
+    cachedDetectionKey = cacheKey;
     cachedDetection = {
       available: true,
       kind: 'cdp',
-      cdpUrl,
-      note: `Connected to raw CDP browser endpoint at ${cdpUrl} (zero Playwright dependency).`,
+      cdpUrl: safeCdpUrl,
+      note: `Connected to raw CDP browser endpoint at ${safeCdpUrl} (zero Playwright dependency; read-only scrape only — interact uses virtual DOM).`,
     };
     return cachedDetection;
   }
@@ -91,6 +105,7 @@ export async function detectBrowser(
   const pw = await tryImportPlaywright();
 
   if (pw) {
+    cachedDetectionKey = cacheKey;
     cachedDetection = {
       available: true,
       kind: 'playwright',
@@ -104,6 +119,7 @@ export async function detectBrowser(
   }
 
   if (chromePath) {
+    cachedDetectionKey = cacheKey;
     cachedDetection = {
       available: true,
       kind: 'cdp',
@@ -113,6 +129,7 @@ export async function detectBrowser(
     return cachedDetection;
   }
 
+  cachedDetectionKey = cacheKey;
   cachedDetection = {
     available: false,
     note: 'No local Chrome/Chromium or BROWSERUSABLE_CDP_URL detected. Using fast HTTP + SPA hydration + Indexed AX Virtual DOM engine (zero-dep mode). Install Chrome or set BROWSERUSABLE_CDP_URL to enable raw CDP JS rendering & screenshots.',

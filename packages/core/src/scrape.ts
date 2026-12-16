@@ -138,9 +138,18 @@ export class ScraperService {
         : await detectBrowser(this.config.chromePath, false, this.config.cdpUrl);
     const shouldTryBrowserFirst =
       (useBrowserMode === 'always' || wantScreenshot || hasActions) && browserInfo.available;
+    if (
+      useBrowserMode !== 'never' &&
+      this.config.cdpUrl &&
+      !browserInfo.available &&
+      browserInfo.kind === 'cdp'
+    ) {
+      warnings.push(browserInfo.note);
+    }
 
     try {
-      // SSRF check before any browser / CDP navigation (note: browser/CDP engines cannot pin DNS like pinnedNodeFetch)
+      // SSRF check before any browser / CDP navigation. Local Playwright/CDP also route through
+      // startPinnedBrowserProxy; external BROWSERUSABLE_CDP_URL cannot inject --proxy-server retroactively.
       if (shouldTryBrowserFirst) {
         await assertSafeUrl(targetUrl, { allowPrivateNetwork: this.config.allowPrivateNetwork });
         if (browserInfo.kind === 'playwright') {
@@ -171,7 +180,8 @@ export class ScraperService {
         } else if (browserInfo.kind === 'cdp') {
           const rendered = await renderWithRawCdp({
             url: targetUrl,
-            cdpUrl: browserInfo.cdpUrl,
+            // Pass unredacted config URL (browserInfo.cdpUrl is redacted for safe display/doctor output)
+            cdpUrl: this.config.cdpUrl,
             executablePath: browserInfo.executablePath,
             waitFor: options.waitFor,
             wantScreenshot,
@@ -180,6 +190,7 @@ export class ScraperService {
               allowedDomains: options.allowedDomains,
               prohibitedDomains: options.prohibitedDomains,
             },
+            onError: (reason) => warnings.push(`CDP render failed, fell back to HTTP: ${reason}`),
           });
           if (rendered) {
             rawHtml = rendered.html;
@@ -307,7 +318,8 @@ export class ScraperService {
           } else if (browserInfo.kind === 'cdp') {
             const rendered = await renderWithRawCdp({
               url: finalUrl,
-              cdpUrl: browserInfo.cdpUrl,
+              // Pass unredacted config URL (browserInfo.cdpUrl is redacted for safe display/doctor output)
+              cdpUrl: this.config.cdpUrl,
               executablePath: browserInfo.executablePath,
               waitFor: options.waitFor ?? 400,
               wantScreenshot,
@@ -316,6 +328,7 @@ export class ScraperService {
                 allowedDomains: options.allowedDomains,
                 prohibitedDomains: options.prohibitedDomains,
               },
+              onError: (reason) => warnings.push(`CDP render failed, kept HTTP result: ${reason}`),
             });
             if (rendered) {
               upgradedHtml = rendered.html;

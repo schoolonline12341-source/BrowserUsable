@@ -14,6 +14,7 @@ import { DocumentParserService } from './parse.js';
 import { RobotsCache } from './robots.js';
 import { ScraperService } from './scrape.js';
 import { SearchService } from './search.js';
+import { redactUrlSecrets } from './security.js';
 import { SpecializedSourcesService } from './sources.js';
 import { BrowserUsableStore } from './store.js';
 import type {
@@ -435,7 +436,7 @@ export class BrowserUsableEngine {
         available: browser.available,
         kind: browser.kind,
         executablePath: browser.executablePath,
-        cdpUrl: browser.cdpUrl,
+        cdpUrl: browser.cdpUrl ? redactUrlSecrets(browser.cdpUrl) : undefined,
         note: browser.note,
       },
       llm,

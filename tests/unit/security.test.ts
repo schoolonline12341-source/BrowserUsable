@@ -11,6 +11,7 @@ import {
   matchesPathFilters,
   normalizeUrl,
   parseRobotsTxt,
+  redactUrlSecrets,
   sanitizeUrlForPattern,
 } from '../../packages/core/src/index.js';
 
@@ -28,6 +29,17 @@ describe('security & robots unit tests', () => {
   it('normalizes URLs and strips fragments', () => {
     expect(normalizeUrl('example.com/docs#intro')).toBe('https://example.com/docs');
     expect(normalizeUrl('http://example.com/path?a=1#frag')).toBe('http://example.com/path?a=1');
+  });
+
+  it('redacts URL userinfo, query token values, and fragments', () => {
+    expect(redactUrlSecrets('wss://user:supersecret@cdp.example.com/ws?apiKey=sk_live_123&sid=abc#x')).toBe(
+      'wss://***@cdp.example.com/ws?apiKey=***&sid=***'
+    );
+    expect(redactUrlSecrets('wss://cdp.example.com/ws?token=tok_secret')).toBe(
+      'wss://cdp.example.com/ws?token=***'
+    );
+    expect(redactUrlSecrets('not a url?secret=xyz#frag')).toBe('not a url?***');
+    expect(redactUrlSecrets('http://127.0.0.1:9222')).toBe('http://127.0.0.1:9222/');
   });
 
   it('sanitizes query params optionally and extracts root domains', () => {
