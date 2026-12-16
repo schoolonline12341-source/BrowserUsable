@@ -15,8 +15,8 @@
   "scripts": {
     "build": "npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/web && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli && npm run typecheck",
     "build:backend": "npm run build --workspace=@browserusable/core && npm run build --workspace=@browserusable/sdk && npm run build --workspace=@browserusable/mcp && npm run build --workspace=@browserusable/api && npm run build --workspace=@browserusable/cli",
-    "dev": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 0.0.0.0",
-    "start": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 0.0.0.0",
+    "dev": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 127.0.0.1",
+    "start": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js serve --port 3002 --host 127.0.0.1",
     "mcp": "node --disable-warning=ExperimentalWarning packages/mcp/dist/index.js",
     "cli": "node --disable-warning=ExperimentalWarning packages/cli/dist/index.js",
     "typecheck": "npm run typecheck --workspaces --if-present",
@@ -35,6 +35,9 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^3.2.4"
+  },
+  "overrides": {
+    "css-what": "^8.1.0"
   },
   "repository": {
     "type": "git",

@@ -155,6 +155,10 @@ export class ScraperService {
             wantScreenshot,
             mobile: options.mobile,
             allowPrivateNetwork: this.config.allowPrivateNetwork,
+            domainPolicy: {
+              allowedDomains: options.allowedDomains,
+              prohibitedDomains: options.prohibitedDomains,
+            },
           });
           if (rendered) {
             rawHtml = rendered.html;
@@ -172,6 +176,10 @@ export class ScraperService {
             waitFor: options.waitFor,
             wantScreenshot,
             allowPrivateNetwork: this.config.allowPrivateNetwork,
+            domainPolicy: {
+              allowedDomains: options.allowedDomains,
+              prohibitedDomains: options.prohibitedDomains,
+            },
           });
           if (rendered) {
             rawHtml = rendered.html;
@@ -284,6 +292,10 @@ export class ScraperService {
               wantScreenshot,
               mobile: options.mobile,
               allowPrivateNetwork: this.config.allowPrivateNetwork,
+              domainPolicy: {
+                allowedDomains: options.allowedDomains,
+                prohibitedDomains: options.prohibitedDomains,
+              },
             });
             if (rendered) {
               upgradedHtml = rendered.html;
@@ -300,6 +312,10 @@ export class ScraperService {
               waitFor: options.waitFor ?? 400,
               wantScreenshot,
               allowPrivateNetwork: this.config.allowPrivateNetwork,
+              domainPolicy: {
+                allowedDomains: options.allowedDomains,
+                prohibitedDomains: options.prohibitedDomains,
+              },
             });
             if (rendered) {
               upgradedHtml = rendered.html;

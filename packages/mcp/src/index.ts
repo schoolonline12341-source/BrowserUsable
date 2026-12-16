@@ -1,20 +1,11 @@
 #!/usr/bin/env node
-import { serve } from '@hono/node-server';
-import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
-
-function alreadySentResponse(): Response {
-  const res = new Response(null, { headers: { 'x-hono-already-sent': 'true' } });
-  if (typeof RESPONSE_ALREADY_SENT === 'object') {
-    void res.ok;
-  }
-  return res;
-}
+import { getRequestListener } from '@hono/node-server';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { Hono } from 'hono';
 import crypto from 'node:crypto';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { BrowserUsableEngine } from '@browserusable/core';
 import { createBrowserUsableMcpServer, type McpProfile } from './server.js';
 
@@ -24,6 +15,60 @@ export {
   type McpProfile,
   type McpToolSummary,
 } from './server.js';
+
+/**
+ * Handles MCP Streamable HTTP (/mcp) and legacy SSE (/sse, /messages) directly on Node's
+ * IncomingMessage/ServerResponse — avoids Hono/node-server RESPONSE_ALREADY_SENT internals.
+ * Returns true if the request path was handled, false otherwise.
+ */
+export function createMcpNodeHandler(
+  engine: BrowserUsableEngine,
+  options: { profile?: McpProfile } = {}
+): (req: IncomingMessage, res: ServerResponse) => Promise<boolean> {
+  const profile = options.profile ?? 'full';
+  const sseTransports = new Map<string, SSEServerTransport>();
+
+  return async (req, res) => {
+    const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const pathname = parsed.pathname;
+
+    if (pathname === '/mcp') {
+      const server = createBrowserUsableMcpServer(engine, { profile });
+      const httpTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await server.connect(httpTransport);
+      res.on('close', () => {
+        void httpTransport.close();
+        void server.close();
+      });
+      await httpTransport.handleRequest(req, res);
+      return true;
+    }
+
+    if (pathname === '/sse' && req.method === 'GET') {
+      const sse = new SSEServerTransport('/messages', res);
+      const sid = sse.sessionId || crypto.randomUUID();
+      sseTransports.set(sid, sse);
+      res.on('close', () => sseTransports.delete(sid));
+      const server = createBrowserUsableMcpServer(engine, { profile });
+      await server.connect(sse);
+      return true;
+    }
+
+    if (pathname === '/messages' && req.method === 'POST') {
+      const sid = parsed.searchParams.get('sessionId') ?? '';
+      const sse = sseTransports.get(sid);
+      if (!sse) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'SSE session not found' }));
+        return true;
+      }
+      await sse.handlePostMessage(req, res);
+      return true;
+    }
+
+    return false;
+  };
+}
 
 export interface StartMcpOptions {
   transport?: 'stdio' | 'http' | 'sse';
@@ -67,47 +112,25 @@ export async function runMcpServer(opts: StartMcpOptions = {}): Promise<void> {
   const port = opts.port ?? Number.parseInt(process.env.PORT ?? '3003', 10);
   const host = opts.host ?? process.env.HOST ?? '127.0.0.1';
   const app = new Hono();
-  const sseTransports = new Map<string, SSEServerTransport>();
-
   app.get('/health', (c) => c.json({ ok: true, server: 'browserusable-mcp', transport, profile }));
 
-  const handleStreamable = async (c: { env: { incoming: IncomingMessage; outgoing: ServerResponse } }) => {
-    const server = createBrowserUsableMcpServer(engine, { profile });
-    const httpTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    await server.connect(httpTransport);
-    await httpTransport.handleRequest(c.env.incoming, c.env.outgoing);
-    c.env.outgoing.on('close', () => {
-      void httpTransport.close();
-      void server.close();
-    });
-  };
-
-  app.all('/mcp', async (c) => {
-    await handleStreamable(c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } });
-    return alreadySentResponse();
+  const handleMcp = createMcpNodeHandler(engine, { profile });
+  const honoListener = getRequestListener(app.fetch);
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      try {
+        if (await handleMcp(req, res)) return;
+        await honoListener(req, res);
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: (err as Error).message || 'Internal Server Error' }));
+        }
+      }
+    })();
   });
 
-  app.get('/sse', async (c) => {
-    const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
-    const sse = new SSEServerTransport('/messages', env.outgoing);
-    const sid = sse.sessionId || crypto.randomUUID();
-    sseTransports.set(sid, sse);
-    env.outgoing.on('close', () => sseTransports.delete(sid));
-    const server = createBrowserUsableMcpServer(engine, { profile });
-    await server.connect(sse);
-    return alreadySentResponse();
-  });
-
-  app.post('/messages', async (c) => {
-    const sid = c.req.query('sessionId') ?? '';
-    const sse = sseTransports.get(sid);
-    if (!sse) return c.json({ error: 'SSE session not found' }, 404);
-    const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
-    await sse.handlePostMessage(env.incoming, env.outgoing);
-    return alreadySentResponse();
-  });
-
-  serve({ fetch: app.fetch, port, hostname: host }, () => {
+  server.listen(port, host, () => {
     console.error(`BrowserUsable MCP server listening on http://${host}:${port} (POST /mcp, GET /sse)`);
   });
 }

@@ -1,24 +1,10 @@
-import crypto from 'node:crypto';
+import http from 'node:http';
 import path from 'node:path';
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { serve } from '@hono/node-server';
-import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
+import { getRequestListener } from '@hono/node-server';
 import { Hono } from 'hono';
-
-function alreadySentResponse(): Response {
-  const res = new Response(null, { headers: { 'x-hono-already-sent': 'true' } });
-  // Work around @hono/node-server v2.1.13 checking Response cacheKey before x-hono-already-sent:
-  // accessing res.ok flushes getResponseCache(), clearing cacheKey so line 1046 no-ops cleanly.
-  if (typeof RESPONSE_ALREADY_SENT === 'object') {
-    void res.ok;
-  }
-  return res;
-}
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import {
   BrowserUsableEngine,
   summarizeCookieJar,
@@ -28,7 +14,7 @@ import {
   type OutputFormat,
   type SearchCategory,
 } from '@browserusable/core';
-import { createBrowserUsableMcpServer, getToolCatalog, type McpProfile } from '@browserusable/mcp';
+import { createMcpNodeHandler, getToolCatalog, type McpProfile } from '@browserusable/mcp';
 import { buildOpenApiSpec } from './openapi.js';
 import { resolveWebDistDir, safeReadStatic } from './static.js';
 
@@ -79,7 +65,6 @@ export interface CreateApiAppOptions {
 export function createApiApp(options: CreateApiAppOptions): Hono {
   const { engine, mcpProfile = 'full' } = options;
   const app = new Hono();
-  const sseTransports = new Map<string, SSEServerTransport>();
   const webDist = resolveWebDistDir(options.webDistDir);
 
   const allowedOrigins = new Set(engine.config.corsOrigins ?? []);
@@ -862,45 +847,6 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
     return c.json(engine.recordFeedback(String(body.kind ?? 'general'), body));
   });
 
-  // ---------------- EMBEDDED MCP (Streamable HTTP & SSE) ----------------
-  const handleStreamableMcp = async (c: { env: { incoming: IncomingMessage; outgoing: ServerResponse } }) => {
-    const server = createBrowserUsableMcpServer(engine, { profile: mcpProfile });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    await server.connect(transport);
-    await transport.handleRequest(c.env.incoming, c.env.outgoing);
-    c.env.outgoing.on('close', () => {
-      void transport.close();
-      void server.close();
-    });
-  };
-
-  app.all('/mcp', async (c) => {
-    await handleStreamableMcp(
-      c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }
-    );
-    return alreadySentResponse();
-  });
-
-  app.get('/sse', async (c) => {
-    const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
-    const sse = new SSEServerTransport('/messages', env.outgoing);
-    const sid = sse.sessionId || crypto.randomUUID();
-    sseTransports.set(sid, sse);
-    env.outgoing.on('close', () => sseTransports.delete(sid));
-    const server = createBrowserUsableMcpServer(engine, { profile: mcpProfile });
-    await server.connect(sse);
-    return alreadySentResponse();
-  });
-
-  app.post('/messages', async (c) => {
-    const sid = c.req.query('sessionId') ?? '';
-    const sse = sseTransports.get(sid);
-    if (!sse) return c.json({ error: 'SSE session not found' }, 404);
-    const env = (c as unknown as { env: { incoming: IncomingMessage; outgoing: ServerResponse } }).env;
-    await sse.handlePostMessage(env.incoming, env.outgoing);
-    return alreadySentResponse();
-  });
-
   // ---------------- STATIC WEB PLAYGROUND ----------------
   if (webDist) {
     app.get('*', (c) => {
@@ -952,12 +898,50 @@ export interface StartApiServerOptions {
 export async function startApiServer(options: StartApiServerOptions = {}) {
   const port = options.port ?? Number.parseInt(process.env.PORT ?? '3002', 10);
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
+  const mcpProfile = options.mcpProfile ?? 'full';
   const engine = await BrowserUsableEngine.create(options.engineOverrides);
-  const app = createApiApp({ engine, webDistDir: options.webDistDir, mcpProfile: options.mcpProfile });
+  const app = createApiApp({ engine, webDistDir: options.webDistDir, mcpProfile });
+  const handleMcp = createMcpNodeHandler(engine, { profile: mcpProfile });
+  const honoListener = getRequestListener(app.fetch);
 
-  const server = await new Promise<ReturnType<typeof serve>>((resolve, reject) => {
-    const s = serve({ fetch: app.fetch, port, hostname: host }, () => resolve(s));
-    s.on('error', reject);
+  // Dispatch /mcp, /sse, and /messages directly to Node's IncomingMessage/ServerResponse
+  // so @hono/node-server never touches already-sent responses (no RESPONSE_ALREADY_SENT workaround).
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      try {
+        const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+        if (pathname === '/mcp' || pathname === '/sse' || pathname === '/messages') {
+          const requiredKey = engine.config.apiKey;
+          if (requiredKey) {
+            const auth = String(req.headers.authorization ?? '');
+            const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+            const headerKey = String(
+              req.headers['x-api-key'] ?? req.headers['x-browserusable-api-key'] ?? ''
+            );
+            if (bearer !== requiredKey && headerKey !== requiredKey) {
+              res.writeHead(401, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: false, error: 'Unauthorized: invalid or missing API key' }));
+              return;
+            }
+          }
+          await handleMcp(req, res);
+          return;
+        }
+        await honoListener(req, res);
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({ success: false, error: (err as Error).message || 'Internal Server Error' })
+          );
+        }
+      }
+    })();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => resolve());
   });
   const addr = server.address();
   const actualPort = addr && typeof addr === 'object' ? addr.port : port;

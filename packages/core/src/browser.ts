@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { isUrlAllowedByPolicy, matchesDomainPattern, type DomainPolicy } from './domains.js';
 import { assertSafeUrl } from './security.js';
 import type { ScrapeAction } from './types.js';
 
@@ -137,6 +138,7 @@ export async function renderWithBrowser(options: {
   wantScreenshot?: boolean;
   mobile?: boolean;
   allowPrivateNetwork?: boolean;
+  domainPolicy?: DomainPolicy;
 }): Promise<BrowserRenderResult | null> {
   const pw = await tryImportPlaywright();
   if (!pw) return null;
@@ -156,7 +158,7 @@ export async function renderWithBrowser(options: {
     route(
       pattern: string,
       handler: (route: {
-        request(): { url(): string };
+        request(): { url(): string; resourceType?(): string };
         continue(): Promise<void>;
         abort(reason?: string): Promise<void>;
       }) => Promise<void>
@@ -189,13 +191,27 @@ export async function renderWithBrowser(options: {
       ignoreHTTPSErrors: false,
     });
     const page = await context.newPage();
-    // Intercept every HTTP(S) navigation, redirect, and subrequest before Chromium sends it
+    const policy = options.domainPolicy;
+    const prohibited = policy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
+    // Intercept every HTTP(S) navigation, redirect, and subrequest before Chromium sends it.
+    // Note: Chromium still performs its own DNS resolution (unlike pinnedNodeFetch for HTTP fetches).
     await page.route('**/*', async (route) => {
-      const reqUrl = route.request().url();
+      const req = route.request();
+      const reqUrl = req.url();
       if (/^https?:/i.test(reqUrl)) {
         try {
           await assertSafeUrl(reqUrl, { allowPrivateNetwork: options.allowPrivateNetwork });
         } catch {
+          await route.abort('blockedbyclient');
+          return;
+        }
+        // Always block prohibitedDomains on every resource type; enforce allowedDomains on document navigations
+        if (prohibited.length > 0 && prohibited.some((p) => matchesDomainPattern(reqUrl, p, 'prohibit'))) {
+          await route.abort('blockedbyclient');
+          return;
+        }
+        const rType = typeof req.resourceType === 'function' ? req.resourceType() : 'document';
+        if (policy && rType === 'document' && !isUrlAllowedByPolicy(reqUrl, policy)) {
           await route.abort('blockedbyclient');
           return;
         }

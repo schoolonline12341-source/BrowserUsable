@@ -617,6 +617,40 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
     }
   });
 
+  it('serves legacy MCP SSE transport (/sse + /messages) cleanly without headers-sent errors', async () => {
+    const controller = new AbortController();
+    const sseRes = await fetch(`${apiUrl}/sse`, { signal: controller.signal });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (!buf.includes('event: endpoint') || !buf.includes('\n\n')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+    }
+    const match = buf.match(/data:\s*(\/messages\?sessionId=[^\s]+)/);
+    expect(match).toBeTruthy();
+
+    const msgRes = await fetch(`${apiUrl}${match![1]}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'sse-test', version: '1.0.0' },
+        },
+      }),
+    });
+    expect(msgRes.status).toBe(202);
+    controller.abort();
+  });
+
   it('connects over real stdio subprocess and executes tools cleanly', async () => {
     const stdioDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-stdio-'));
     const transport = new StdioClientTransport({

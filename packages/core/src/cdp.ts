@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isUrlAllowedByPolicy, matchesDomainPattern, type DomainPolicy } from './domains.js';
 import { assertSafeUrl } from './security.js';
 
 /**
@@ -221,15 +222,30 @@ export class RawCdpClient {
     this.eventListeners.set(method, arr);
   }
 
-  /** Enables CDP Fetch interception to block SSRF redirects/subrequests before Chrome sends them. */
-  async enableSsrfGuard(allowPrivateNetwork = false): Promise<void> {
+  /**
+   * Enables CDP Fetch interception to block SSRF redirects/subrequests and domain-policy violations
+   * before Chrome sends them. Note: Chromium still resolves DNS internally (unlike pinnedNodeFetch).
+   */
+  async enableSsrfGuard(allowPrivateNetwork = false, domainPolicy?: DomainPolicy): Promise<void> {
+    const prohibited = domainPolicy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
     this.on('Fetch.requestPaused', (params) => {
       const requestId = typeof params.requestId === 'string' ? params.requestId : '';
       const req = params.request as { url?: string } | undefined;
+      const resourceType = typeof params.resourceType === 'string' ? params.resourceType : 'Document';
       const url = req?.url ?? '';
       if (!requestId) return;
       if (!/^https?:/i.test(url)) {
         void this.send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+        return;
+      }
+      const blockedByProhibit =
+        prohibited.length > 0 && prohibited.some((p) => matchesDomainPattern(url, p, 'prohibit'));
+      const blockedByAllow =
+        domainPolicy !== undefined && resourceType === 'Document' && !isUrlAllowedByPolicy(url, domainPolicy);
+      if (blockedByProhibit || blockedByAllow) {
+        void this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(
+          () => undefined
+        );
         return;
       }
       void assertSafeUrl(url, { allowPrivateNetwork })
@@ -329,6 +345,7 @@ export async function renderWithRawCdp(options: {
   waitFor?: number;
   wantScreenshot?: boolean;
   allowPrivateNetwork?: boolean;
+  domainPolicy?: DomainPolicy;
 }): Promise<{ html: string; url: string; statusCode: number; screenshotBase64?: string } | null> {
   let client: RawCdpClient | null = null;
   try {
@@ -340,7 +357,7 @@ export async function renderWithRawCdp(options: {
       return null;
     }
     await client.enableDefaults();
-    await client.enableSsrfGuard(options.allowPrivateNetwork);
+    await client.enableSsrfGuard(options.allowPrivateNetwork, options.domainPolicy);
     await client.navigate(options.url, options.waitFor ?? 400);
     const { html, url } = await client.getContent();
     const screenshotBase64 = options.wantScreenshot ? await client.screenshotPngBase64() : undefined;
