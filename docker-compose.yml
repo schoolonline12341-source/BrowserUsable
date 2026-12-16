@@ -20,10 +20,15 @@ services:
       # - SEARXNG_URL=http://searxng:8080
       # - OLLAMA_URL=http://ollama:11434
       # - OLLAMA_MODEL=llama3.2
+    networks:
+      - default
+      - internal-cdp
     restart: unless-stopped
 
   # Optional: isolated remote Chromium sidecar (docker compose --profile cdp up)
-  # Pair with firewall/NetworkPolicy blocking RFC1918 + 169.254.169.254 egress for DNS-rebinding defense.
+  # WARNING: --no-sandbox and --remote-debugging-address=0.0.0.0 should ONLY be used inside an
+  # isolated container network (never publish port 9222 to the host). Pair with firewall or
+  # NetworkPolicy rules blocking RFC1918 + 169.254.169.254 egress for DNS-rebinding defense.
   chromium:
     profiles: ["cdp"]
     image: zenika/alpine-chrome:with-puppeteer

@@ -104,7 +104,12 @@ export function formatScrapeText(res: Awaited<ReturnType<BrowserUsableEngine['sc
       .filter(Boolean)
       .join('\n');
     return {
-      content: [{ type: 'text' as const, text: `${header}\n\n---\n\n${res.markdown ?? ''}` }],
+      content: [
+        {
+          type: 'text' as const,
+          text: `${header}\n\n---\n\n${wrapUntrustedContent(res.markdown ?? '', res.metadata.url)}`,
+        },
+      ],
     };
   }
   return formatJsonResult(res);

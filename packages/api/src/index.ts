@@ -177,7 +177,12 @@ export function createApiApp(options: CreateApiAppOptions): Hono {
       const incoming = (c.env as { incoming?: http.IncomingMessage } | undefined)?.incoming;
       const remoteAddress = requestMetaStorage.getStore()?.remoteAddress ?? incoming?.socket?.remoteAddress;
       const rateKey = resolveRateLimitKey({
-        apiKeyToken: bearer || apiKeyHeader,
+        // Only key on apiKeyToken when API key auth is configured AND matched; otherwise
+        // unauthenticated callers could rotate bogus Bearer/x-api-key headers to bypass limits.
+        apiKeyToken:
+          requiredKey && (bearer === requiredKey || apiKeyHeader === requiredKey)
+            ? bearer || apiKeyHeader
+            : '',
         remoteAddress,
         forwardedFor: c.req.header('x-forwarded-for'),
         trustProxy: Boolean(engine.config.trustProxy),
@@ -936,7 +941,11 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
           if ((engine.config.rateLimitPerMinute ?? 0) > 0) {
             const xff = req.headers['x-forwarded-for'];
             const rateKey = resolveRateLimitKey({
-              apiKeyToken: bearer || headerKey,
+              // Only key on apiKeyToken when API key auth is configured AND matched.
+              apiKeyToken:
+                requiredKey && (bearer === requiredKey || headerKey === requiredKey)
+                  ? bearer || headerKey
+                  : '',
               remoteAddress: req.socket.remoteAddress,
               forwardedFor: Array.isArray(xff) ? xff[0] : xff,
               trustProxy: Boolean(engine.config.trustProxy),

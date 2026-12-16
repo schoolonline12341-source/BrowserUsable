@@ -27,9 +27,11 @@ function baseResult(extra: Partial<ScrapeResult>): ScrapeResult {
 }
 
 describe('MCP catalog formatting unit tests', () => {
-  it('returns compact markdown text when only markdown is present', () => {
+  it('returns compact markdown text wrapped in an untrusted-content boundary when only markdown is present', () => {
     const out = formatScrapeText(baseResult({}));
     expect(out.content[0].text).toContain('# Title');
+    expect(out.content[0].text).toContain('<untrusted-web-content source="https://example.com"');
+    expect(out.content[0].text).toContain('</untrusted-web-content>');
     expect(out.content[0].text).not.toContain('"metadata"');
   });
 

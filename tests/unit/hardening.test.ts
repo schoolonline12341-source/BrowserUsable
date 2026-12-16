@@ -68,10 +68,25 @@ describe('Shared-hosting hardening & prompt-injection boundary', () => {
       });
       expect(r2.status).toBe(429);
 
-      // /mcp shares the exact same limiter bucket and socket IP
+      // Rotating unauthenticated Authorization: Bearer / x-api-key when apiKey is unset must NOT bypass the limit
+      const r2b = await fetch(`${base}/api/v1/sessions`, {
+        headers: { Authorization: 'Bearer fake-1' },
+      });
+      expect(r2b.status).toBe(429);
+
+      const r2c = await fetch(`${base}/api/v1/sessions`, {
+        headers: { 'x-api-key': 'fake-2' },
+      });
+      expect(r2c.status).toBe(429);
+
+      // /mcp shares the exact same limiter bucket and ignores bogus Bearer tokens too
       const r3 = await fetch(`${base}/mcp`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '192.0.2.77' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '192.0.2.77',
+          Authorization: 'Bearer fake-3',
+        },
         body: '{}',
       });
       expect(r3.status).toBe(429);
