@@ -41,6 +41,11 @@ describe('security & robots unit tests', () => {
     expect(redactUrlSecrets('https://api.example.com/cdp?token=abc&region=us')).toBe(
       'https://api.example.com/cdp?token=[redacted]&region=us'
     );
+    expect(
+      redactUrlSecrets('https://cdp.example.com/json/list?api-key=abc&access_token=def&custom_auth=ghi&v=1')
+    ).toBe(
+      'https://cdp.example.com/json/list?api-key=[redacted]&access_token=[redacted]&custom_auth=[redacted]&v=1'
+    );
     expect(redactUrlSecrets('not a url?secret=xyz#frag')).toBe('not a url?[redacted]');
     expect(redactUrlSecrets('http://127.0.0.1:9222')).toBe('http://127.0.0.1:9222/');
   });

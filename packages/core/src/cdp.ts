@@ -128,8 +128,19 @@ export class RawCdpClient {
     });
   }
 
-  /** Rejects non-loopback ws:// or http:// CDP endpoints unless allowInsecure is explicitly true. */
+  /** Allows only ws:/wss:/http:/https:, and rejects non-loopback ws:// or http:// unless allowInsecure is true. */
   static assertSecureEndpoint(endpoint: string, allowInsecure = false): void {
+    let parsed: URL;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      throw new Error(`Invalid CDP endpoint URL (${redactUrlSecrets(endpoint)})`);
+    }
+    if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error(
+        `Unsupported CDP endpoint protocol "${parsed.protocol}" (${redactUrlSecrets(endpoint)}). Use wss://, https://, ws://, or http://.`
+      );
+    }
     if (!allowInsecure && isInsecureRemoteCdpUrl(endpoint)) {
       throw new Error(
         `Refusing insecure remote CDP endpoint (${redactUrlSecrets(endpoint)}). Use wss:// or https://, or set BROWSERUSABLE_ALLOW_INSECURE_CDP=true for a trusted private network.`
@@ -235,7 +246,8 @@ export class RawCdpClient {
     const base = endpoint.replace(/\/$/, '');
     const parsedBase = new URL(endpoint);
     const wsScheme = parsedBase.protocol === 'https:' ? 'wss:' : 'ws:';
-    const browserFallbackUrl = `${wsScheme}//${parsedBase.host}/devtools/browser${parsedBase.search}`;
+    const basePath = parsedBase.pathname.replace(/\/+$/, '');
+    const browserFallbackUrl = `${wsScheme}//${parsedBase.host}${basePath}/devtools/browser${parsedBase.search}`;
     const isRemote = !isLoopbackHostname(parsedBase.hostname);
     const connectOpts: CdpConnectOptions = { ...options, isRemote };
     const fetchHeaders = options.headers;
@@ -420,28 +432,49 @@ export class RawCdpClient {
   }
 
   async enableDefaults(): Promise<void> {
-    await this.send('Page.enable');
-    await this.send('Runtime.enable');
-    await this.send('DOM.enable').catch(() => undefined);
-    await this.send('Accessibility.enable').catch(() => undefined);
+    await Promise.allSettled([
+      this.send('Page.enable'),
+      this.send('Runtime.enable'),
+      this.send('DOM.enable'),
+      this.send('Accessibility.enable'),
+    ]);
   }
 
-  async navigate(url: string, waitMs = 400): Promise<void> {
+  async navigate(url: string, waitMs = 600): Promise<void> {
+    const prevHref = await this.evaluate<string>('location.href').catch(() => 'about:blank');
     await this.send('Page.navigate', { url });
-    await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
+    // Wait for navigation to commit past previous URL (e.g. about:blank) and reach interactive/complete
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      try {
+        const state = await this.evaluate<{ href: string; ready: string }>(
+          '({ href: location.href, ready: document.readyState })'
+        );
+        const committed = state.href !== prevHref || url.startsWith('about:') || url === prevHref;
+        if (committed && (state.ready === 'complete' || state.ready === 'interactive')) break;
+      } catch {
+        // execution context resets during navigation
+      }
+    }
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, Math.min(waitMs, 10_000)));
   }
 
-  async getContent(): Promise<{ html: string; url: string }> {
+  async evaluate<T = unknown>(expression: string): Promise<T> {
     const res = await this.send('Runtime.evaluate', {
-      expression: 'JSON.stringify({ html: document.documentElement.outerHTML, url: location.href })',
+      expression,
       returnByValue: true,
+      awaitPromise: true,
     });
-    const result = res.result as { value?: string } | undefined;
-    if (result?.value) {
-      const parsed = JSON.parse(result.value) as { html: string; url: string };
-      return parsed;
-    }
-    return { html: '', url: '' };
+    const resultObj = res.result as { value?: T } | undefined;
+    return resultObj?.value as T;
+  }
+
+  async getContent(): Promise<{ html: string; url: string; title: string }> {
+    const data = await this.evaluate<{ html: string; url: string; title: string }>(
+      '({ html: document.documentElement.outerHTML, url: location.href, title: document.title })'
+    );
+    return data ?? { html: '', url: '', title: '' };
   }
 
   async getAXTree(): Promise<CdpAXNode[]> {

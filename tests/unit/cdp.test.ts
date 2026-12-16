@@ -114,6 +114,10 @@ describe('Remote CDP upgrade (Node 20/22, redaction, tunnels, interception, warn
     await expect(RawCdpClient.connectFromEndpoint('http://remote.example.com:9222')).rejects.toThrow(
       /insecure remote CDP/i
     );
+    await expect(RawCdpClient.connectFromEndpoint('ftp://evil.com:9222')).rejects.toThrow(
+      /Unsupported CDP endpoint protocol/i
+    );
+    expect((await detectBrowser(undefined, true, 'ftp://evil.com:9222')).available).toBe(false);
     expect(() => RawCdpClient.assertSecureEndpoint('ws://127.0.0.1:9222/devtools/browser')).not.toThrow();
     expect(() => RawCdpClient.assertSecureEndpoint('http://localhost:9222')).not.toThrow();
     expect(() => RawCdpClient.assertSecureEndpoint('ws://[::1]:9222/devtools/browser')).not.toThrow();
@@ -148,10 +152,10 @@ describe('Remote CDP upgrade (Node 20/22, redaction, tunnels, interception, warn
     }, recorded) as unknown as typeof WebSocket;
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
-    const client = await RawCdpClient.connectFromEndpoint('https://chrome136.example.com', 5000, {
+    const client = await RawCdpClient.connectFromEndpoint('https://chrome136.example.com/chrome', 5000, {
       closeRemote: false,
     });
-    expect(dialedUrl).toBe('wss://chrome136.example.com/devtools/browser');
+    expect(dialedUrl).toBe('wss://chrome136.example.com/chrome/devtools/browser');
 
     await client.enableSsrfGuard(false, undefined, 'document');
     await client.enableSsrfGuard(false, undefined, 'off');
@@ -177,6 +181,49 @@ describe('Remote CDP upgrade (Node 20/22, redaction, tunnels, interception, warn
     });
     await c2.close();
     expect(recorded2.some((m) => m.method === 'Browser.close')).toBe(true);
+  });
+
+  it('waits for navigation commit and document.readyState before settling in navigate()', async () => {
+    let evalCount = 0;
+    const states = [
+      { value: 'about:blank' },
+      { value: { href: 'about:blank', ready: 'complete' } },
+      { value: { href: 'https://example.com/', ready: 'loading' } },
+      { value: { href: 'https://example.com/', ready: 'complete' } },
+    ];
+    class NavFakeWs {
+      private listeners = new Map<string, Array<(ev: { data?: unknown }) => void>>();
+      constructor() {
+        setTimeout(() => this.emit('open', {}), 0);
+      }
+      addEventListener(type: string, cb: (ev: { data?: unknown }) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      }
+      private emit(type: string, ev: { data?: unknown }) {
+        for (const cb of this.listeners.get(type) ?? []) cb(ev);
+      }
+      send(raw: string) {
+        const msg = JSON.parse(raw) as RecordedMsg;
+        const result =
+          msg.method === 'Runtime.evaluate'
+            ? { result: states[evalCount++] ?? states[states.length - 1] }
+            : {};
+        queueMicrotask(() => this.emit('message', { data: JSON.stringify({ id: msg.id, result }) }));
+      }
+      close() {
+        this.emit('close', {});
+      }
+    }
+    globalThis.WebSocket = NavFakeWs as unknown as typeof WebSocket;
+    const client = await RawCdpClient.connect('ws://127.0.0.1:9222/devtools/page/1');
+    const started = Date.now();
+    await client.navigate('https://example.com/', 50);
+    const elapsed = Date.now() - started;
+    expect(evalCount).toBe(4);
+    expect(elapsed).toBeGreaterThanOrEqual(450);
+    await client.close();
   });
 
   it('redacts tokens in WebSocket errors and surfaces CDP failure warnings during scrape()', async () => {

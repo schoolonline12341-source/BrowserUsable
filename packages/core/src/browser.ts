@@ -76,13 +76,16 @@ export function isLoopbackHostname(hostname: string): boolean {
   return h === '127.0.0.1' || h === 'localhost' || h === '::1';
 }
 
+const ALLOWED_CDP_PROTOCOLS = new Set(['ws:', 'wss:', 'http:', 'https:']);
+
 export function isInsecureRemoteCdpUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
+    if (!ALLOWED_CDP_PROTOCOLS.has(u.protocol)) return true;
     if (isLoopbackHostname(u.hostname)) return false;
     return u.protocol === 'ws:' || u.protocol === 'http:';
   } catch {
-    return false;
+    return true;
   }
 }
 

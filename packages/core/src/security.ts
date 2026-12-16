@@ -22,22 +22,7 @@ export function normalizeUrl(raw: string): string {
   return parsed.toString();
 }
 
-const SENSITIVE_QUERY_KEYS = new Set([
-  'token',
-  'apikey',
-  'api_key',
-  'key',
-  'secret',
-  'sig',
-  'signature',
-  'authorization',
-  'auth',
-  'access_token',
-  'password',
-  'pass',
-  'session',
-  'sessionid',
-]);
+const SENSITIVE_QUERY_KEY_RE = /(token|api[-_]?key|auth|secret|sig|signature|key|pass|session)/i;
 
 /**
  * Redacts userinfo credentials and sensitive query parameter values (and ALL query values on ws/wss URLs)
@@ -58,7 +43,7 @@ export function redactUrlSecrets(raw: string): string {
     if (parsed.search) {
       const pairs: string[] = [];
       for (const [key, value] of parsed.searchParams.entries()) {
-        if (isWs || SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+        if (isWs || SENSITIVE_QUERY_KEY_RE.test(key)) {
           pairs.push(`${encodeURIComponent(key)}=[redacted]`);
         } else {
           pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
