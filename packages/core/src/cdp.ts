@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { startPinnedBrowserProxy, type PinnedBrowserProxy } from './browser-proxy.js';
 import { isUrlAllowedByPolicy, matchesDomainPattern, type DomainPolicy } from './domains.js';
 import { assertSafeUrl } from './security.js';
 
@@ -135,22 +136,24 @@ export class RawCdpClient {
   }
 
   /** Launches a fresh headless Chrome/Chromium process directly with --remote-debugging-port=0 */
-  static async launchLocalChrome(executablePath: string, timeoutMs = 15_000): Promise<RawCdpClient> {
+  static async launchLocalChrome(
+    executablePath: string,
+    timeoutMs = 15_000,
+    proxyUrl?: string
+  ): Promise<RawCdpClient> {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-chrome-'));
-    const proc = spawn(
-      executablePath,
-      [
-        '--headless=new',
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-        '--remote-debugging-port=0',
-        `--user-data-dir=${userDataDir}`,
-        'about:blank',
-      ],
-      { stdio: ['ignore', 'ignore', 'pipe'] }
-    );
+    const args = [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      ...(proxyUrl ? [`--proxy-server=${proxyUrl}`, '--proxy-bypass-list=<-loopback>'] : []),
+      'about:blank',
+    ];
+    const proc = spawn(executablePath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 
     const cleanupOnError = () => {
       try {
@@ -224,7 +227,9 @@ export class RawCdpClient {
 
   /**
    * Enables CDP Fetch interception to block SSRF redirects/subrequests and domain-policy violations
-   * before Chrome sends them. Note: Chromium still resolves DNS internally (unlike pinnedNodeFetch).
+   * before Chrome sends them. Locally launched Chrome also routes through startPinnedBrowserProxy
+   * for DNS pinning; pre-launched remote CDP endpoints (BROWSERUSABLE_CDP_URL) still resolve DNS
+   * internally inside the remote browser.
    */
   async enableSsrfGuard(allowPrivateNetwork = false, domainPolicy?: DomainPolicy): Promise<void> {
     const prohibited = domainPolicy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
@@ -348,11 +353,17 @@ export async function renderWithRawCdp(options: {
   domainPolicy?: DomainPolicy;
 }): Promise<{ html: string; url: string; statusCode: number; screenshotBase64?: string } | null> {
   let client: RawCdpClient | null = null;
+  let pinnedProxy: PinnedBrowserProxy | null = null;
   try {
     if (options.cdpUrl) {
+      // External pre-launched browser: cannot retroactively inject --proxy-server, guarded via Fetch.requestPaused
       client = await RawCdpClient.connectFromEndpoint(options.cdpUrl);
     } else if (options.executablePath) {
-      client = await RawCdpClient.launchLocalChrome(options.executablePath);
+      pinnedProxy = await startPinnedBrowserProxy({
+        allowPrivateNetwork: options.allowPrivateNetwork,
+        domainPolicy: options.domainPolicy,
+      });
+      client = await RawCdpClient.launchLocalChrome(options.executablePath, 15_000, pinnedProxy.url);
     } else {
       return null;
     }
@@ -369,5 +380,12 @@ export async function renderWithRawCdp(options: {
     return null;
   } finally {
     if (client) await client.close();
+    if (pinnedProxy) {
+      try {
+        await pinnedProxy.close();
+      } catch {
+        // ignore close failure
+      }
+    }
   }
 }

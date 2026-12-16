@@ -152,10 +152,17 @@ print(results)
 | `BROWSERUSABLE_CDP_URL` | Attach to a remote Chrome/Chromium CDP endpoint via Node 22 native `WebSocket` (no Playwright required) |
 | `BROWSERUSABLE_CHROME_PATH` | Explicit path to local Chrome/Chromium executable |
 | `BROWSERUSABLE_DATA_DIR` | Custom SQLite/JSON storage directory (default `.browserusable`) |
-| `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*` |
+| `BROWSERUSABLE_API_KEY` | Enable optional Bearer / `x-api-key` auth on `/api/v1/*`, `/mcp`, `/sse`, `/messages` |
+| `BROWSERUSABLE_CORS_ORIGINS` | Comma-separated allowlist for cross-origin browser access on REST and MCP endpoints (empty by default: same-origin only) |
 | `BROWSERUSABLE_ALLOW_PRIVATE_NETWORK=true` | Allow scraping localhost / private IPs (disabled by default for SSRF safety) |
 | `OLLAMA_URL` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional LLM upgrade for schema extraction & agent synthesis |
 | `SEARXNG_URL` / `BRAVE_API_KEY` / `SERPER_API_KEY` / `TAVILY_API_KEY` | Optional extra search providers |
+
+## Security & Runtime Boundaries
+
+- **DNS pinning & SSRF protection**: Direct HTTP fetches use `pinnedNodeFetch` (resolves DNS once, rejects private/internal IPv4/IPv6 ranges, and connects directly to the validated IP). Locally launched Playwright and raw-CDP Chromium browsers route all HTTP(S) traffic (including loopback via `<-loopback>`) through an ephemeral loopback DNS-pinning proxy (`startPinnedBrowserProxy`) in addition to request interception (`page.route` / `Fetch.requestPaused`). If you attach to a pre-launched external browser via `BROWSERUSABLE_CDP_URL`, `--proxy-server` cannot be injected retroactively, so that remote browser resolves DNS internally while `Fetch.requestPaused` still guards every request and redirect.
+- **MCP CORS**: `/mcp`, `/sse`, and `/messages` emit no cross-origin CORS headers by default (safe for local CLI/desktop MCP clients). Set `BROWSERUSABLE_CORS_ORIGINS` to explicitly opt in browser-based MCP clients to `OPTIONS` preflight and cross-origin access.
+- **Storage backends**: Uses Node's built-in SQLite (`node:sqlite`) on Node 22+ and automatically falls back to atomic JSON storage on Node 20. CI exercises both (`BROWSERUSABLE_STORE=json` on Node 20 and `sqlite` on Node 22).
 
 ## Testing
 

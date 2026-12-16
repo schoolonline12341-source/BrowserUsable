@@ -657,6 +657,41 @@ describe('MCP Server (Streamable HTTP & stdio)', () => {
     const wrongMessagesMethod = await fetch(`${apiUrl}/messages`);
     expect(wrongMessagesMethod.status).toBe(405);
     expect(wrongMessagesMethod.headers.get('allow')).toBe('POST');
+
+    // Cross-origin preflight is denied by default when corsOrigins is empty
+    const deniedPreflight = await fetch(`${apiUrl}/mcp`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://mcp-client.example' },
+    });
+    expect(deniedPreflight.status).toBe(403);
+    expect(deniedPreflight.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('honors explicit corsOrigins on MCP endpoints for browser preflight', async () => {
+    const corsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-cors-'));
+    const corsSrv = await startApiServer({
+      port: 0,
+      host: '127.0.0.1',
+      engineOverrides: {
+        dataDir: corsDir,
+        allowPrivateNetwork: true,
+        enableScheduler: false,
+        corsOrigins: ['https://mcp-client.example'],
+      },
+    });
+    try {
+      const preflight = await fetch(`http://127.0.0.1:${corsSrv.port}/mcp`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://mcp-client.example' },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe('https://mcp-client.example');
+      expect(preflight.headers.get('access-control-allow-headers')).toContain('Mcp-Session-Id');
+    } finally {
+      await new Promise<void>((resolve) => corsSrv.server.close(() => resolve()));
+      await corsSrv.engine.close();
+      fs.rmSync(corsDir, { recursive: true, force: true });
+    }
   });
 
   it('connects over real stdio subprocess and executes tools cleanly', async () => {

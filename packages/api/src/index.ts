@@ -895,6 +895,42 @@ export interface StartApiServerOptions {
   mcpProfile?: McpProfile;
 }
 
+function applyConfiguredMcpCors(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  allowedOrigins: Set<string>
+): boolean {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  let matched = '';
+  if (origin) {
+    if (allowedOrigins.has('*') || allowedOrigins.has(origin)) {
+      matched = origin;
+    } else if (req.headers.host) {
+      try {
+        if (new URL(origin).host === req.headers.host) matched = origin;
+      } catch {
+        // ignore invalid Origin header
+      }
+    }
+  }
+  if (matched) {
+    res.setHeader('Access-Control-Allow-Origin', matched);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-API-Key, X-BrowserUsable-API-Key, Mcp-Session-Id, Last-Event-Id'
+    );
+    res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+  }
+  if (req.method === 'OPTIONS') {
+    res.writeHead(matched ? 204 : 403);
+    res.end();
+    return true;
+  }
+  return false;
+}
+
 export async function startApiServer(options: StartApiServerOptions = {}) {
   const port = options.port ?? Number.parseInt(process.env.PORT ?? '3002', 10);
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
@@ -903,6 +939,7 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
   const app = createApiApp({ engine, webDistDir: options.webDistDir, mcpProfile });
   const handleMcp = createMcpNodeHandler(engine, { profile: mcpProfile });
   const honoListener = getRequestListener(app.fetch);
+  const allowedOrigins = new Set(engine.config.corsOrigins ?? []);
 
   // Dispatch /mcp, /sse, and /messages directly to Node's IncomingMessage/ServerResponse
   // so @hono/node-server never touches already-sent responses (no RESPONSE_ALREADY_SENT workaround).
@@ -911,6 +948,7 @@ export async function startApiServer(options: StartApiServerOptions = {}) {
       try {
         const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
         if (pathname === '/mcp' || pathname === '/sse' || pathname === '/messages') {
+          if (applyConfiguredMcpCors(req, res, allowedOrigins)) return;
           const requiredKey = engine.config.apiKey;
           if (requiredKey) {
             const auth = String(req.headers.authorization ?? '');

@@ -84,25 +84,35 @@ export function decompressBody(buf: Buffer, contentEncoding: string, maxOutputLe
   return buf;
 }
 
-async function resolvePinnedAddress(hostname: string): Promise<{ address: string; family: 4 | 6 }> {
+export async function resolvePinnedAddress(
+  hostname: string,
+  options: { allowPrivateNetwork?: boolean } = {}
+): Promise<{ address: string; family: 4 | 6 }> {
+  const allowPrivate = options.allowPrivateNetwork ?? false;
   const clean = hostname.replace(/^\[|\]$/g, '');
   const ipVer = net.isIP(clean);
   if (ipVer === 4) {
-    if (isPrivateIpv4(clean)) throw new Error(`Blocked private/internal IPv4 address "${clean}"`);
+    if (!allowPrivate && isPrivateIpv4(clean)) {
+      throw new Error(`Blocked private/internal IPv4 address "${clean}"`);
+    }
     return { address: clean, family: 4 };
   }
   if (ipVer === 6) {
-    if (isPrivateIpv6(clean)) throw new Error(`Blocked private/internal IPv6 address "${clean}"`);
+    if (!allowPrivate && isPrivateIpv6(clean)) {
+      throw new Error(`Blocked private/internal IPv6 address "${clean}"`);
+    }
     return { address: clean, family: 6 };
   }
   const addrs = await dns.lookup(clean, { all: true, verbatim: true });
   if (addrs.length === 0) throw new Error(`DNS resolution failed for "${hostname}"`);
-  for (const a of addrs) {
-    if (a.family === 4 && isPrivateIpv4(a.address)) {
-      throw new Error(`Blocked hostname "${hostname}": resolves to private IPv4 ${a.address}`);
-    }
-    if (a.family === 6 && isPrivateIpv6(a.address)) {
-      throw new Error(`Blocked hostname "${hostname}": resolves to private IPv6 ${a.address}`);
+  if (!allowPrivate) {
+    for (const a of addrs) {
+      if (a.family === 4 && isPrivateIpv4(a.address)) {
+        throw new Error(`Blocked hostname "${hostname}": resolves to private IPv4 ${a.address}`);
+      }
+      if (a.family === 6 && isPrivateIpv6(a.address)) {
+        throw new Error(`Blocked hostname "${hostname}": resolves to private IPv6 ${a.address}`);
+      }
     }
   }
   return { address: addrs[0].address, family: addrs[0].family === 6 ? 6 : 4 };

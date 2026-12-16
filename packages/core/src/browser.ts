@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { startPinnedBrowserProxy, type PinnedBrowserProxy } from './browser-proxy.js';
 import { isUrlAllowedByPolicy, matchesDomainPattern, type DomainPolicy } from './domains.js';
 import { assertSafeUrl } from './security.js';
 import type { ScrapeAction } from './types.js';
@@ -177,9 +178,15 @@ export async function renderWithBrowser(options: {
   }
 
   let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+  let pinnedProxy: PinnedBrowserProxy | null = null;
   const actionsExecuted: string[] = [];
 
   try {
+    pinnedProxy = await startPinnedBrowserProxy({
+      allowPrivateNetwork: options.allowPrivateNetwork,
+      domainPolicy: options.domainPolicy,
+      connectTimeoutMs: options.timeoutMs ?? 25_000,
+    });
     browser = await chromium.launch({
       headless: true,
       ...(chromePath ? { executablePath: chromePath } : {}),
@@ -189,12 +196,14 @@ export async function renderWithBrowser(options: {
       viewport: options.mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
       userAgent: options.userAgent,
       ignoreHTTPSErrors: false,
+      // Route all HTTP(S) traffic (including loopback via <-loopback>) through the DNS-pinning proxy
+      proxy: { server: pinnedProxy.url, bypass: '<-loopback>' },
     });
     const page = await context.newPage();
     const policy = options.domainPolicy;
     const prohibited = policy?.prohibitedDomains?.filter((p) => p.trim().length > 0) ?? [];
-    // Intercept every HTTP(S) navigation, redirect, and subrequest before Chromium sends it.
-    // Note: Chromium still performs its own DNS resolution (unlike pinnedNodeFetch for HTTP fetches).
+    // Intercept every HTTP(S) navigation, redirect, and subrequest before Chromium sends it;
+    // combined with the DNS-pinning loopback proxy above, DNS rebinding is prevented as well.
     await page.route('**/*', async (route) => {
       const req = route.request();
       const reqUrl = req.url();
@@ -301,6 +310,13 @@ export async function renderWithBrowser(options: {
     if (browser) {
       try {
         await browser.close();
+      } catch {
+        // ignore close failure
+      }
+    }
+    if (pinnedProxy) {
+      try {
+        await pinnedProxy.close();
       } catch {
         // ignore close failure
       }
